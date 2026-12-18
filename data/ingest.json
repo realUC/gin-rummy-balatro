@@ -1,9 +1,9 @@
 {
   "bucket": "CWheYtkWxQVWYWjxqYKhg4",
   "prefix": "gzr-",
-  "lastRunAt": "2026-12-18T03:23:28.510Z",
-  "lastRunAdded": 1,
-  "total": 1,
+  "lastRunAt": null,
+  "lastRunAdded": 0,
+  "total": 0,
   "skipped": 0,
   "lastError": null
 }
