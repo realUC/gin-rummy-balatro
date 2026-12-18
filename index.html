@@ -1,0 +1,2887 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>金拉米 × 肉鸽卡牌</title>
+<!-- build: demo-v1.6 · 2026-12-17 · 数值对齐 docs/设计案-v1.md v1.10（§3.5 手牌排序）、视觉对齐 docs/视觉基调-v1.md v1.6（排序按钮 48/132 标准次按钮）
+     本版 delta：新增显示层手牌排序（三档循环 花色/点数/成组、选中改按牌 id）。规则/切分/数值一字未改 -->
+<style>
+/* ================================================================
+   视觉基调 v1 §1 色板 token（逐字抄入 :root）
+   ================================================================ */
+:root{
+  /* 1.1 中性层 */
+  --bg:#0A0C10; --bg-sunk:#0F1219; --bg-panel:#161A23; --bg-raised:#1E2532;
+  --line:#2A3140; --line-strong:#3F4A5E;
+  --text:#F2F5FA; --text-dim:#9AA6BC; --text-mute:#6B7689;
+  /* 1.2 语义强调层 */
+  --cyan:#22E0C4; --cyan-hi:#3FE9D2; --cyan-lo:#16C4AB;
+  --magenta:#FF4D8A; --gold:#FFC53D; --ok:#37D67A; --warn:#FF8A3D; --danger:#FF4B5C;
+  /* 1.3 卡面墨色 */
+  --card-face:#F2F5FA; --card-ink:#12151C; --card-red:#C8202E;
+  /* 2 字体栈 + 字号阶梯 */
+  --font-ui:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;
+  --font-num:"SF Mono","Cascadia Mono","Consolas","Menlo","DejaVu Sans Mono","PingFang SC","Microsoft YaHei",monospace;
+  --fs-hero:clamp(48px,6.4vw,72px);
+  --fs-score:clamp(40px,5vw,64px);
+  --fs-num:clamp(28px,3.2vw,40px);
+  --fs-h:clamp(20px,2.4vw,28px);
+  --fs-body:clamp(16px,1.7vw,18px);
+  --fs-sm:14px;
+  --fs-xs:12px;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;background:var(--bg);color:var(--text);
+  font-family:var(--font-ui);font-size:var(--fs-body);font-weight:600;line-height:1.45;
+  -webkit-font-smoothing:antialiased;
+}
+#app{height:100%}
+h1,h2,h3,p{margin:0}
+button{font-family:inherit}
+.num{font-family:var(--font-num);font-weight:700;font-variant-numeric:tabular-nums}
+.v-chips{color:var(--cyan)}
+.v-mult{color:var(--magenta)}
+.v-money{color:var(--gold)}
+.v-pen{color:var(--danger)}
+.v-ok{color:var(--ok)}
+.v-plain{color:var(--text)}
+.v-dim{color:var(--text-dim)}
+
+/* ---------- 通用骨架 ---------- */
+.screen{height:100%;width:100%;max-width:1280px;margin:0 auto;padding:0 24px;display:flex;flex-direction:column}
+
+/* ---------- 按钮 (§4.1) ---------- */
+.btn{
+  height:48px;min-width:96px;padding:0 20px;border-radius:10px;
+  font-size:var(--fs-body);font-weight:600;cursor:pointer;
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  border:1px solid transparent;background:none;color:inherit;
+  transition:background-color 120ms ease-out,transform 100ms ease-out;
+}
+.btn--primary{background:var(--cyan);color:#0A0C10;border-color:var(--cyan);font-weight:700}
+.btn--primary:hover{background:var(--cyan-hi);border-color:var(--cyan-hi)}
+.btn--primary:active{background:var(--cyan-lo);border-color:var(--cyan-lo);transform:translateY(1px)}
+.btn--secondary{background:var(--bg-raised);color:var(--text);border-color:var(--line-strong);font-weight:600}
+.btn--secondary:hover{background:#252E3D}
+.btn--secondary:active{transform:translateY(1px)}
+.btn[disabled]{background:#1A1F2A;color:#56606F;border-color:#232A38;cursor:not-allowed}
+.btn[disabled]:hover{background:#1A1F2A}
+.btn[disabled]:active{transform:none}
+.btn:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+.btn--icon{min-width:40px;width:40px;padding:0;height:40px;font-size:20px}
+.btn--sm{height:40px;min-width:84px;padding:0 14px;font-size:var(--fs-sm)}
+/* display:contents：禁用按钮外包的 .tip 不产生盒子，disabled 的卡内按钮仍占满卡宽（D4） */
+.tip{display:contents}
+
+/* ---------- 卡背 / 牌堆 (§3.1) ---------- */
+.cardback{
+  position:relative;background:var(--bg-panel);border:1px solid var(--line-strong);
+  border-radius:8px;display:flex;align-items:center;justify-content:center;
+}
+.cardback i{display:block;width:32px;height:32px;border:2px solid var(--cyan);transform:rotate(45deg)}
+.cardback--mini{width:38px;height:58px;border-radius:5px}
+.cardback--mini i{width:19px;height:19px;border-width:1px}
+.pilecol{width:96px;display:flex;flex-direction:column;align-items:center;gap:10px;flex:0 0 auto}
+.pileblock{display:flex;flex-direction:column;align-items:center;gap:6px}
+.pile{
+  position:relative;width:92px;height:136px;padding:0;border:0;background:none;cursor:pointer;
+  display:block;border-radius:8px;
+}
+.pile[disabled]{cursor:not-allowed}
+.pile .cbk{position:absolute;width:88px;height:132px;border-radius:8px;background:var(--bg-panel);border:1px solid var(--line-strong);display:flex;align-items:center;justify-content:center}
+.pile .cbk i{display:block;width:32px;height:32px;border:2px solid var(--cyan);transform:rotate(45deg)}
+.pile .b1{left:0;top:4px}
+.pile .b2{left:2px;top:2px}
+.pile .b3{left:4px;top:0}
+.pile:hover:not([disabled]) .b3,
+.pile:focus-visible .b3{border-color:var(--line-strong);box-shadow:0 0 0 1px var(--line-strong)}
+.pile:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+.pilelab{font-size:var(--fs-sm);font-weight:600;color:var(--text-dim)}
+.pile[disabled] .cbk{opacity:1}
+.slot-empty{width:200px;height:48px;border:1px dashed var(--line);border-radius:10px}
+.slot-empty--pile{width:88px;height:132px;border-radius:8px}
+
+/* ---------- 卡面 (§3.2) ---------- */
+.card{
+  position:relative;flex:0 0 auto;width:64px;height:96px;padding:0;border:0;
+  border-radius:8px;background:var(--card-face);color:var(--card-ink);
+  font-family:var(--font-num);font-weight:700;cursor:pointer;display:block;
+  box-shadow:0 2px 0 rgba(0,0,0,.55),0 6px 14px rgba(0,0,0,.35);
+  transition:transform 140ms ease-out,box-shadow 140ms ease-out,opacity 140ms ease-out;
+}
+.card.is-red{color:var(--card-red)}
+.card .rank{position:absolute;left:8px;top:6px;font-size:24px;line-height:1}
+.card .suit{position:absolute;left:8px;top:32px;font-size:14px;line-height:1}
+.card .big{position:absolute;left:0;right:0;top:50%;transform:translateY(-45%);font-size:44px;line-height:1;text-align:center;font-family:var(--font-ui);font-weight:700}
+.card--big{width:88px;height:132px}
+.card--big .rank{font-size:32px;left:10px;top:8px}
+.card--big .suit{left:10px;top:44px;font-size:18px}
+.card--big .big{font-size:60px}
+.card--big:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+.hand .card:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+.card.is-inert{cursor:default}
+/* §3.3 三种状态 */
+.card.is-selectable:hover{transform:translateY(-4px);box-shadow:0 0 0 1px var(--line-strong)}
+.card.is-selected{transform:translateY(-14px);box-shadow:0 0 0 3px var(--text),0 10px 18px rgba(0,0,0,.6)}
+.card.is-meld::after{content:"";position:absolute;left:0;right:0;bottom:0;height:6px;background:var(--cyan);border-radius:0 0 8px 8px}
+.card.is-dead{opacity:.55;outline:1px dashed rgba(255,255,255,.28);outline-offset:-1px}
+
+/* ---------- TITLE ---------- */
+.screen--title{align-items:center;justify-content:center;gap:16px;text-align:center;padding-top:96px}
+.title-deck{display:flex;gap:12px;justify-content:center}
+.hero{font-size:var(--fs-hero);font-weight:700;line-height:1}
+.tagline{font-size:var(--fs-body);font-weight:500;color:var(--text-dim)}
+.row{display:flex;gap:16px;justify-content:center}
+.row .btn{min-width:152px}
+.footnote{font-size:var(--fs-xs);font-weight:600;letter-spacing:.06em;color:var(--text-mute)}
+
+/* ---------- 顶栏 / pill (§4.3) ---------- */
+.topbar{height:56px;flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:16px}
+.topbar .tb-left{display:flex;align-items:center;gap:10px}
+.topbar .tb-right{display:flex;align-items:center;gap:14px}
+.pill{
+  height:32px;border-radius:999px;background:var(--bg-panel);border:1px solid var(--line);
+  display:inline-flex;align-items:center;padding:0 14px;gap:6px;
+  font-size:var(--fs-sm);font-weight:700;letter-spacing:.04em;white-space:nowrap;
+}
+.pill .num{font-size:16px}
+.pill--danger{border-color:var(--danger);color:var(--danger)}
+.pill--danger .num{color:var(--danger)}
+/* line-height:1：40px/24px 金钱在 h56 顶栏内居中不顶出视口（D5） */
+.money{color:var(--gold);line-height:1}
+.money--24{font-size:24px}
+.money--40{font-size:40px}
+
+/* ---------- 进度条 (§4.2) ---------- */
+.progwrap{display:flex;align-items:center;gap:12px}
+.prog-nums{display:flex;align-items:baseline;gap:6px;font-family:var(--font-num);font-weight:700;font-variant-numeric:tabular-nums}
+.prog-nums .a{font-size:24px;color:var(--cyan)}
+.prog-nums .b{font-size:20px;color:var(--text-dim)}
+.progress{width:200px;height:16px;border-radius:999px;background:var(--bg-sunk);border:1px solid var(--line);overflow:hidden}
+.progress i{display:block;height:100%;background:var(--cyan);border-radius:999px;transition:width 240ms ease-out}
+.progress.is-full i{background:var(--ok)}
+
+/* ---------- TABLE 状态带 ---------- */
+.band{
+  height:88px;flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;
+  gap:16px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);
+}
+.band-left{display:flex;align-items:center;gap:14px}
+.declcells{display:flex;gap:4px}
+.declcell{width:16px;height:16px;border-radius:3px;background:var(--cyan)}
+.declcell.is-used{background:var(--line)}
+.band-left .lbl{font-size:var(--fs-sm);font-weight:500;color:var(--text-dim)}
+.draws{font-size:var(--fs-num);line-height:1;color:var(--text)}
+.draws.is-zero{color:var(--danger)}
+.band-right{display:flex;flex-direction:column;align-items:flex-end;gap:2px;text-align:right}
+.hint1{font-family:var(--font-num);font-weight:700;font-size:18px;font-variant-numeric:tabular-nums}
+.hint2{display:flex;align-items:center;gap:8px;font-family:var(--font-num);font-weight:700;font-size:28px;line-height:1.1}
+.badge{font-size:16px;font-weight:700;color:var(--danger);border:1px solid var(--danger);border-radius:999px;padding:1px 9px;font-family:var(--font-num)}
+.badge--note{border-color:var(--line-strong);color:var(--text-dim)}
+
+/* ---------- TABLE 牌桌区 ---------- */
+.tablearea{flex:1;min-height:0;display:flex;align-items:center;justify-content:space-between;gap:16px}
+.mid{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}
+.hand{display:flex;gap:8px;align-items:flex-end;justify-content:center;min-width:792px;height:112px;padding-top:16px}
+/* ---------- 手牌排序按钮 (§3.5 / 视觉基调 v1.5 §4.7)：.mid 内、.hand 之前一行空壳 ---------- */
+.sorthd{width:792px;flex:0 0 auto;display:flex;align-items:center;justify-content:flex-start}
+.sorthd .btn--sort{min-width:132px;max-width:176px;white-space:nowrap;flex:0 0 auto}
+/* 成组档块间隔 (§3.2 末)：块间 16px＝gap 8 + 块首卡 margin-left 8；块内仍 8px；不加分隔线/竖条/标签 */
+.hand--group .card.is-block-start{margin-left:8px}
+.meldline{font-size:var(--fs-body);font-weight:600;color:var(--text-dim);font-family:var(--font-num);text-align:center;min-height:24px}
+.jcol{width:220px;flex:0 0 auto;display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.jcol .lbl{font-size:var(--fs-sm);font-weight:500;color:var(--text-dim)}
+
+/* ---------- 小丑持有条 (§4.4 B) ---------- */
+.jstrip{
+  position:relative;width:200px;height:48px;flex:0 0 auto;background:var(--bg-panel);
+  border:1px solid var(--line);border-radius:10px;display:flex;align-items:center;gap:10px;
+  padding:0 10px 0 14px;overflow:hidden;
+}
+.jstrip::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--tone)}
+.jstrip .jico{
+  width:32px;height:32px;flex:0 0 auto;border-radius:8px;display:flex;align-items:center;justify-content:center;
+  font-size:18px;font-weight:700;color:var(--tone);border:1px solid var(--tone);background:var(--bg-sunk);
+}
+.jstrip .jname{font-size:var(--fs-body);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* ---------- 操作栏 ---------- */
+.actionbar{height:72px;flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:16px}
+.actionbar .left{display:flex;gap:12px}
+.actionbar .btn--primary{min-width:160px}
+
+/* ---------- SHOP (§5 ②) ---------- */
+/* grid + stretch：三张卡同高（min-height 220 起步），按钮在卡底齐平（D4） */
+.shelf{flex:1;min-height:0;display:grid;grid-auto-flow:column;grid-auto-columns:240px;
+  justify-content:center;align-content:center;align-items:stretch;gap:20px;padding:8px 0}
+.shopcard{
+  width:240px;min-height:220px;flex:0 0 auto;background:var(--bg-panel);border:1px solid var(--line);
+  border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:6px;
+}
+.shopcard--empty{align-items:center;justify-content:center;border-style:dashed;color:var(--text-dim);font-size:var(--fs-sm);font-weight:500}
+.ico{
+  width:48px;height:48px;flex:0 0 auto;border-radius:10px;display:flex;align-items:center;justify-content:center;
+  font-size:26px;font-weight:700;font-family:var(--font-ui);color:var(--tone);
+  background:var(--bg-sunk);border:1px solid var(--tone);
+}
+@supports (background:color-mix(in srgb,red 12%,blue)){
+  .ico{background:color-mix(in srgb,var(--tone) 12%,var(--bg-sunk))}
+}
+.sc-name{font-size:var(--fs-h);font-weight:700;line-height:1.15}
+.sc-desc{font-size:var(--fs-sm);font-weight:500;color:var(--text-dim);flex:1;line-height:1.35}
+.sc-price{font-family:var(--font-num);font-weight:700;font-size:24px;color:var(--gold);line-height:1}
+.sc-price.is-poor{color:var(--danger)}
+.shopcard .btn{width:100%;min-width:0;margin-top:auto}
+.owned{height:72px;flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:16px;border-top:1px solid var(--line)}
+.owned .lbl{font-size:var(--fs-sm);font-weight:500;color:var(--text-dim)}
+.owned .lbl.is-full{color:var(--warn)}
+.owned-list{display:flex;gap:8px}
+.bottombar{height:56px;flex:0 0 auto;display:flex;align-items:center;justify-content:space-between}
+
+/* ---------- 模态 (§5 ④⑤) ---------- */
+/* D8：遮罩可滚动 + 面板高度上限 = 视口高 - 24，1280×720 下「继续」不被裁 */
+.overlay{position:fixed;inset:0;z-index:10;background:rgba(10,12,16,.82);display:flex;align-items:center;justify-content:center;padding:12px 0;overflow:auto;animation:fade 160ms ease-out}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+.modal{
+  background:var(--bg-panel);border:1px solid var(--line);border-radius:14px;padding:24px;
+  width:560px;max-width:100%;max-height:calc(100vh - 24px);overflow-y:auto;box-shadow:0 20px 50px rgba(0,0,0,.6);
+  animation:rise 160ms ease-out;
+}
+.modal--br{width:620px}
+.modal--rules{width:720px;height:80vh;display:flex;flex-direction:column;overflow:hidden}
+.tiername{font-size:var(--fs-h);font-weight:700;text-align:center;line-height:1.2}
+.tiername.is-gin{color:var(--gold)}
+.rows{margin-top:12px}
+.row-item{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:30px;padding:1px 0;border-bottom:1px solid var(--line)}
+.row-item:last-child{border-bottom:0}
+.rl{font-size:var(--fs-sm);font-weight:500;color:var(--text-dim);flex:0 0 auto}
+.rl .sub{font-family:var(--font-num);font-weight:600;color:var(--text-mute);margin-left:8px}
+.rv{font-family:var(--font-num);font-weight:700;font-size:20px;text-align:right;font-variant-numeric:tabular-nums}
+.divider{height:1px;background:var(--line);margin:12px 0}
+.score-label{font-size:var(--fs-sm);font-weight:500;color:var(--text-dim);text-align:center}
+.score{font-size:var(--fs-score);font-family:var(--font-num);font-weight:700;font-variant-numeric:tabular-nums;line-height:1;text-align:center;margin:2px 0 8px}
+.accumline{display:flex;justify-content:center;align-items:baseline;gap:8px;font-family:var(--font-num);font-weight:700;font-variant-numeric:tabular-nums;font-size:22px}
+.accumline .a{color:var(--cyan)}
+.accumline .b{color:var(--text-dim)}
+.modal .cta{display:flex;justify-content:center;margin-top:12px}
+.modal .cta .btn{min-width:152px}
+
+/* ---------- BLIND_RESULT ---------- */
+.br-big{font-size:var(--fs-score);font-weight:700;line-height:1;text-align:center}
+.br-big.is-win{color:var(--ok)}
+.br-big.is-fail{color:var(--danger)}
+.br-blind{font-size:var(--fs-body);font-weight:600;color:var(--text-dim);text-align:center;margin-top:8px}
+.br-nums{display:flex;justify-content:center;align-items:baseline;gap:10px;font-family:var(--font-num);font-weight:700;font-variant-numeric:tabular-nums;font-size:var(--fs-num);margin-top:16px}
+.br-nums .a{color:var(--text)}
+.br-nums .b{color:var(--text-dim);font-size:var(--fs-h)}
+.br-reward{font-size:var(--fs-h);font-weight:700;color:var(--gold);text-align:center;margin-top:16px;font-family:var(--font-num)}
+.br-money{font-size:var(--fs-num);font-weight:700;color:var(--gold);text-align:center;font-family:var(--font-num);font-variant-numeric:tabular-nums;margin-top:8px}
+
+/* ---------- WIN / LOSE ---------- */
+.screen--end{align-items:center;justify-content:center;gap:14px}
+.end-big{font-size:var(--fs-hero);font-weight:700;line-height:1}
+.end-big.is-win{color:var(--ok)}
+.end-big.is-fail{color:var(--danger)}
+.end-list{display:flex;flex-direction:column;gap:6px;font-family:var(--font-num);font-weight:700;font-variant-numeric:tabular-nums;font-size:24px;align-items:center}
+.end-list .b{color:var(--text-dim)}
+.end-money{font-size:var(--fs-num);font-weight:700;color:var(--gold);font-family:var(--font-num);font-variant-numeric:tabular-nums}
+.end-reason{font-size:var(--fs-body);font-weight:600;color:var(--text);text-align:center}
+.end-jokers{display:flex;flex-direction:column;gap:8px;align-items:center}
+.blindline{font-size:var(--fs-body);font-weight:600;color:var(--text-dim)}
+.joker-desc{font-size:var(--fs-sm);font-weight:500;color:var(--text-dim);text-align:center}
+
+/* ---------- 规则面板 (§5 ⑧) ---------- */
+.rules-head{display:flex;align-items:center;justify-content:space-between;gap:16px;flex:0 0 auto}
+.rules-head h2{font-size:var(--fs-h);font-weight:700}
+.rules-body{flex:1;min-height:0;overflow:auto;margin-top:16px;padding-right:6px}
+.rules-body h3{font-size:20px;font-weight:700;margin:16px 0 6px}
+.rules-body h3:first-child{margin-top:0}
+.rules-body p{font-size:var(--fs-body);font-weight:500;color:var(--text-dim);line-height:1.6}
+.rules-joker{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
+.rules-joker:last-child{border-bottom:0}
+.rules-joker .jico{width:32px;height:32px;flex:0 0 auto;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:700;color:var(--tone);border:1px solid var(--tone);background:var(--bg-sunk)}
+.rules-joker .jn{font-size:var(--fs-body);font-weight:600;min-width:96px}
+.rules-joker .jp{font-family:var(--font-num);font-weight:700;font-size:var(--fs-sm);color:var(--gold);min-width:44px}
+.rules-joker .jd{font-size:var(--fs-sm);font-weight:500;color:var(--text-dim);flex:1}
+.rules-foot{flex:0 0 auto;display:flex;justify-content:flex-end;margin-top:16px}
+
+/* ---------- 金钱变化闪一次 (§4.6) ---------- */
+@keyframes moneyflash{from{filter:brightness(1.8)}to{filter:brightness(1)}}
+.money.is-flash{animation:moneyflash 200ms ease-out}
+
+@media (prefers-reduced-motion:reduce){
+  *{transition-duration:0ms!important;animation-duration:0ms!important}
+}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+"use strict";
+/* ==================================================================
+   第一层 · 核心逻辑层
+   纯数据进 / 纯数据出。零 DOM、零渲染、零引擎 API。可在 node 里直接跑。
+   ================================================================== */
+
+var SUITS = ['♠','♥','♦','♣'];                 /* s: 0♠ 1♥ 2♦ 3♣ */
+var RANK_TEXT = [null,'A','2','3','4','5','6','7','8','9','10','J','Q','K'];
+
+function rankText(r){ return RANK_TEXT[r]; }
+function isRedSuit(s){ return s === 1 || s === 2; }
+/* 唯一合法：筹码值。判顺子/散牌点数一律用 card.r（A 恒为 1） */
+function chipVal(r){ return r === 1 ? 11 : (r >= 10 ? 10 : r); }
+
+function makeDeck(){
+  var d = [];
+  for (var s = 0; s < 4; s++) for (var r = 1; r <= 13; r++) d.push({ r:r, s:s, id: s * 13 + (r - 1) });
+  return d;
+}
+
+function shuffle(arr, rnd){
+  rnd = rnd || Math.random;
+  for (var i = arr.length - 1; i > 0; i--) {
+    var j = Math.floor(rnd() * (i + 1));
+    var t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+  }
+  return arr;
+}
+
+/* ---------- 关卡表 (§6.1 v1.3 目标分 200 / 350 / 600；敲牌线 10/10/5、摸牌 4/3/4、奖励 4/6/8 不变) ---------- */
+var BLINDS = [
+  { idx:1, name:'小盲', target:200,  decls:3, draws:4, knockLine:10, reward:4 },
+  { idx:2, name:'大盲', target:350,  decls:3, draws:3, knockLine:10, reward:6 },
+  { idx:3, name:'首领', target:600,  decls:3, draws:4, knockLine:5,  reward:8 }
+];
+
+/* ---------- 档位表 (§4.3) ---------- */
+var TIERS = {
+  0:{ id:0, name:'散手',     baseChips:10,  baseMult:1 },
+  1:{ id:1, name:'单组',     baseChips:40,  baseMult:2 },
+  2:{ id:2, name:'双组',     baseChips:70,  baseMult:3 },
+  3:{ id:3, name:'混组双组', baseChips:100, baseMult:4 },
+  4:{ id:4, name:'敲牌',     baseChips:140, baseMult:5 },
+  5:{ id:5, name:'混组敲牌', baseChips:180, baseMult:6 },
+  6:{ id:6, name:'金拉米',   baseChips:260, baseMult:8 }
+};
+/* 注意（规格歧义，已上报）：设计案 §3.3 写「M 不存在 5」，但 §2 允许 5 张顺子，
+   一张 5 张顺子单独成组就是 M = 5。档位表里 M=5 没有专属行，按「从上往下匹配」落到
+   单组（40 / 2）—— 它是单组合，不是双组。已向制作人报备，等确认。 */
+function tierFor(M, mixed){
+  if (M === 10) return TIERS[6];
+  if (M === 9)  return mixed ? TIERS[5] : TIERS[4];
+  if (M >= 6)   return mixed ? TIERS[3] : TIERS[2];
+  if (M >= 3)   return TIERS[1];   /* M = 3 / 4 / 5 → 单组 */
+  return TIERS[0];
+}
+
+/* ---------- 小丑牌 (§7 + 视觉基调 §4.4) ---------- */
+var JOKERS = {
+  anvil:  { id:'anvil',  name:'铁砧',     price:4, glyph:'砧', tone:'var(--magenta)',
+            short:'每个刻子 +2 倍率', full:'铁砧：每个刻子组合 +2 倍率' },
+  /* v1.5：快刀 mult += 2 × 顺子组合数（与铁砧对称）、猫 chips += 4 × 散牌张数
+     视觉基调 v1.3 §4.4：快刀语义色改 --magenta（加倍率=品红），猫仍 --cyan */
+  blade:  { id:'blade',  name:'快刀',     price:4, glyph:'刀', tone:'var(--magenta)',
+            short:'每个顺子 +2 倍率', full:'快刀：每条顺子组合 +2 倍率' },
+  cat:    { id:'cat',    name:'捡漏的猫', price:3, glyph:'猫', tone:'var(--cyan)',
+            short:'每张散牌 +4 筹码（散牌超线要 ×0.5，慎用）', full:'捡漏的猫：每张散牌 +4 筹码' },
+  safe:   { id:'safe',   name:'保险箱',   price:5, glyph:'箱', tone:'var(--cyan)',
+            short:'散牌没超敲牌线：+40 筹码', full:'保险箱：本次散牌点数 ≤ 敲牌线时 +40 筹码' },
+  repeat: { id:'repeat', name:'复读机',   price:5, glyph:'复', tone:'var(--magenta)',
+            short:'档位与上次相同：+3 倍率（首次不触发）', full:'复读机：本次档位与本关上一次宣告档位相同则 +3 倍率（首次不触发）' },
+  cleaner:{ id:'cleaner',name:'清算人',   price:6, glyph:'算', tone:'var(--magenta)',
+            short:'成组 ≥9 张：得分 ×1.5', full:'清算人：成组张数 M ≥ 9 时，得分 ×1.5（在敲牌线惩罚之前结算）' },
+  gold:   { id:'gold',   name:'点金手',   price:7, glyph:'金', tone:'var(--magenta)',
+            short:'金拉米（10 张全成组）：+4 倍率', full:'点金手：金拉米（M = 10）时 +4 倍率' },
+  loan:   { id:'loan',   name:'高利贷',   price:5, glyph:'贷', tone:'var(--gold)',
+            short:'每 ¥4 换 +1 倍率（上限 +5，实时看金钱）', full:'高利贷：+min(5, floor(当前金钱 / 4)) 倍率' }
+};
+var JOKER_IDS = ['anvil','blade','cat','safe','repeat','cleaner','gold','loan'];
+var JOKER_MAX = 5;
+
+/* ==================================================================
+   最优切分 (§3.3 / §10.2)
+   候选组合枚举 → usedMask 记忆化 DFS（状态 = mask × 是否已有顺子 × 是否已有刻子）
+   返回字典序最大 (成组张数, -散牌点数, 是否混组)
+   ================================================================== */
+function enumerateMelds(cards){
+  var out = [], n = cards.length, i, md, s, g, r;
+
+  /* 刻子：同点数，长度 3 / 4（4 张时给出 4 张整体 + 4 个 3 张子集，交由最优切分择优） */
+  var byRank = {};
+  for (i = 0; i < n; i++) { (byRank[cards[i].r] = byRank[cards[i].r] || []).push(i); }
+  for (var rk in byRank) {
+    g = byRank[rk];
+    if (g.length === 3) out.push({ type:'set', idx: g.slice() });
+    else if (g.length === 4) {
+      out.push({ type:'set', idx: g.slice() });
+      for (i = 0; i < 4; i++) out.push({ type:'set', idx: g.filter(function(_, k){ return k !== i; }) });
+    }
+  }
+
+  /* 顺子：同花色、点数连续，长度 3~5，start 只到 11（A 恒为 1，Q-K-A 不合法） */
+  var bySuit = {};
+  for (i = 0; i < n; i++) { (bySuit[cards[i].s] = bySuit[cards[i].s] || {})[cards[i].r] = i; }
+  for (var su in bySuit) {
+    var m = bySuit[su];
+    for (var start = 1; start <= 11; start++) {
+      for (var len = 3; len <= 5; len++) {
+        var end = start + len - 1;
+        if (end > 13) continue;
+        var ok = true, idx = [];
+        for (r = start; r <= end; r++) {
+          if (m[r] === undefined) { ok = false; break; }
+          idx.push(m[r]);
+        }
+        if (ok) out.push({ type:'run', idx: idx });
+      }
+    }
+  }
+
+  for (i = 0; i < out.length; i++) {
+    md = out[i]; md.mask = 0;
+    for (var k = 0; k < md.idx.length; k++) md.mask |= (1 << md.idx[k]);
+  }
+  return out;
+}
+
+/* ---------- §3.4 第 4 顺位辅助：规范序键 / 逐位比较 ---------- */
+function canonMeldKey(m){
+  var minR = 99;
+  for (var i = 0; i < m.cards.length; i++) if (m.cards[i].r < minR) minR = m.cards[i].r;
+  return [ m.type === 'run' ? 0 : 1, minR, -m.cards.length ];   /* 顺子=0 → 刻子=1；最小点数升序；组合长度降序 */
+}
+function canonKeyOf(melds){
+  var keys = [];
+  for (var i = 0; i < melds.length; i++) keys.push(canonMeldKey(melds[i]));
+  keys.sort(function(a, b){ return (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]); });
+  return keys;
+}
+function cmpCanon(a, b){
+  var L = Math.min(a.length, b.length);
+  for (var i = 0; i < L; i++)
+    for (var j = 0; j < 3; j++)
+      if (a[i][j] !== b[i][j]) return a[i][j] < b[i][j] ? -1 : 1;
+  if (a.length !== b.length) return a.length < b.length ? -1 : 1;
+  return 0;
+}
+function cmpIdList(a, b){
+  var L = Math.min(a.length, b.length);
+  for (var i = 0; i < L; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+  if (a.length !== b.length) return a.length < b.length ? -1 : 1;
+  return 0;
+}
+
+/* 最优切分：前三键 (M, S, 混合) 由记忆化 DFS 求；全等并列时按 §3.4 的 4a→4b→4c→4d 决胜。
+   jokerIds / knockLine 只用于 4a 的只读试算（不写任何状态）。 */
+function computeSplit(cards, jokerIds, knockLine){
+  jokerIds = jokerIds || [];
+  if (knockLine == null) knockLine = 10;
+  var n = cards.length;
+  var melds = enumerateMelds(cards);
+  var byIdx = [];
+  for (var i = 0; i < n; i++) byIdx.push([]);
+  for (var a = 0; a < melds.length; a++) {
+    var md = melds[a];
+    for (var b = 0; b < md.idx.length; b++) byIdx[md.idx[b]].push(md);
+  }
+  /* 候选组合按 mask 固定排序：比较次序不依赖牌的遍历顺序（§3.4 硬性声明 3） */
+  for (var q = 0; q < n; q++)
+    byIdx[q].sort(function(x, y){ return (x.mask - y.mask) || (x.idx.length - y.idx.length); });
+
+  var FULL = (1 << n) - 1;
+  var memo = new Map();
+  function key(mask, hr, hs){ return mask | (hr ? (1 << n) : 0) | (hs ? (1 << (n + 1)) : 0); }
+
+  function better(x, y){
+    if (x.c !== y.c) return x.c > y.c;
+    if (x.s !== y.s) return x.s > y.s;   /* s = -散牌点数，越大越好 */
+    return x.mx > y.mx;
+  }
+
+  function dfs(mask, hr, hs){
+    if (mask === FULL) {
+      var leaf = { c:0, s:0, mx:(hr && hs) ? 1 : 0, ch:null };
+      memo.set(key(mask, hr, hs), leaf);
+      return leaf;
+    }
+    var k = key(mask, hr, hs);
+    var hit = memo.get(k);
+    if (hit) return hit;
+
+    var i2 = 0; while (mask & (1 << i2)) i2++;   /* 最低位未用牌 */
+
+    /* 选项 A：当散牌 */
+    var sa = dfs(mask | (1 << i2), hr, hs);
+    var best = { c: sa.c, s: sa.s - cards[i2].r, mx: sa.mx, ch: { kind:'dead', i: i2 } };
+
+    /* 选项 B：放进一个与当前 mask 不交的候选组合 */
+    var list = byIdx[i2];
+    for (var j = 0; j < list.length; j++) {
+      var m2 = list[j];
+      if (m2.mask & mask) continue;
+      var nh = hr || m2.type === 'run';
+      var ns = hs || m2.type === 'set';
+      var sb = dfs(mask | m2.mask, nh, ns);
+      var cand = { c: sb.c + m2.idx.length, s: sb.s, mx: sb.mx, ch: { kind:'meld', md: m2 } };
+      if (better(cand, best)) best = cand;
+    }
+    memo.set(k, best);
+    return best;
+  }
+
+  var top = dfs(0, false, false);
+  var Mstar = top.c, Sstar = -top.s, mxStar = top.mx;
+
+  /* 枚举所有前三键并列的切分（memo 给上界剪枝），再用 4a→4b→4c→4d 选出唯一一份 */
+  var ties = [];
+  (function collect(mask, hr, hs, cA, sA, chosen){
+    if (mask === FULL) {
+      if (cA === Mstar && -sA === Sstar && ((hr && hs) ? 1 : 0) === mxStar) ties.push(chosen.slice());
+      return;
+    }
+    var i2 = 0; while (mask & (1 << i2)) i2++;
+    /* 选项 A：散牌 */
+    var mA = mask | (1 << i2);
+    var stA = memo.get(key(mA, hr, hs));
+    if (stA && cA + stA.c >= Mstar && -(sA - cards[i2].r + stA.s) <= Sstar)
+      collect(mA, hr, hs, cA, sA - cards[i2].r, chosen);
+    /* 选项 B：候选组合 */
+    var list = byIdx[i2];
+    for (var j = 0; j < list.length; j++) {
+      var m2 = list[j];
+      if (m2.mask & mask) continue;
+      var nh = hr || m2.type === 'run';
+      var ns = hs || m2.type === 'set';
+      var mB = mask | m2.mask;
+      var stB = memo.get(key(mB, nh, ns));
+      if (!stB) continue;
+      if (cA + m2.idx.length + stB.c < Mstar) continue;
+      if (-(sA + stB.s) > Sstar) continue;
+      chosen.push(m2);
+      collect(mB, nh, ns, cA + m2.idx.length, sA, chosen);
+      chosen.pop();
+    }
+  })(0, false, false, 0, 0, []);
+
+  function buildSplit(chosen){
+    var used = 0, meldOut = [], c1;
+    for (c1 = 0; c1 < chosen.length; c1++) {
+      var cm = chosen[c1];
+      used |= cm.mask;
+      var cs = cm.idx.map(function(ix){ return cards[ix]; });
+      cs.sort(function(x, y){ return cm.type === 'run' ? (x.r - y.r) : (x.s - y.s); });
+      meldOut.push({ type: cm.type, cards: cs });
+    }
+    /* 展示顺序：顺子在前（起始点升序），刻子在后（点数升序） */
+    meldOut.sort(function(x, y){
+      if (x.type !== y.type) return x.type === 'run' ? -1 : 1;
+      return x.cards[0].r - y.cards[0].r;
+    });
+    var dead = [], S = 0, meldIds = {}, M = 0;
+    for (var m3 = 0; m3 < meldOut.length; m3++) {
+      M += meldOut[m3].cards.length;
+      for (var c3 = 0; c3 < meldOut[m3].cards.length; c3++)
+        meldIds[meldOut[m3].cards[c3].id] = true;
+    }
+    for (var d1 = 0; d1 < n; d1++) {
+      if (!(used & (1 << d1))) { dead.push(cards[d1]); S += cards[d1].r; }
+    }
+    var hasRun = false, hasSet = false;
+    for (var m4 = 0; m4 < meldOut.length; m4++) {
+      if (meldOut[m4].type === 'run') hasRun = true; else hasSet = true;
+    }
+    return {
+      melds: meldOut, deadwood: dead, meldIds: meldIds,
+      M: M, S: S, hasRun: hasRun, hasSet: hasSet, mixed: hasRun && hasSet
+    };
+  }
+
+  var pick = null, pickMeta = null;
+  for (var t1 = 0; t1 < ties.length; t1++) {
+    var sp = buildSplit(ties[t1]);
+    var sc = calcScore(sp, jokerIds, { knockLine: knockLine }).finalScore;  /* 4a：只试算，不写状态 */
+    var canon = canonKeyOf(sp.melds);
+    var dIds = sp.deadwood.map(function(c){ return c.id; }).sort(function(x, y){ return x - y; });
+    var meta = { score: sc, combos: sp.melds.length, canon: canon, deadIds: dIds };
+    var win = false;
+    if (!pickMeta) win = true;
+    else if (meta.score !== pickMeta.score) win = meta.score > pickMeta.score;          /* 4a 得分高者 */
+    else if (meta.combos !== pickMeta.combos) win = meta.combos > pickMeta.combos;      /* 4b 组合数多者 */
+    else if (cmpCanon(meta.canon, pickMeta.canon) !== 0)                                 /* 4c 规范序小者 */
+      win = cmpCanon(meta.canon, pickMeta.canon) < 0;
+    else win = cmpIdList(meta.deadIds, pickMeta.deadIds) < 0;                            /* 4d 散牌 id 小者 */
+    if (win) { pick = sp; pickMeta = meta; }
+  }
+  if (pick) return pick;
+
+  /* 兜底（collect 至少产出一份）：按 memo 的 ch 回溯取一份前三键最优切分 */
+  var mask2 = 0, hr2 = false, hs2 = false, chosen0 = [];
+  while (mask2 !== FULL) {
+    var st = memo.get(key(mask2, hr2, hs2));
+    if (!st || !st.ch) break;
+    if (st.ch.kind === 'dead') {
+      mask2 |= (1 << st.ch.i);
+    } else {
+      var mm = st.ch.md;
+      chosen0.push(mm);
+      mask2 |= mm.mask;
+      if (mm.type === 'run') hr2 = true; else hs2 = true;
+    }
+  }
+  return buildSplit(chosen0);
+}
+
+/* 缓存键 = 排序后的牌 id 串 + 排序后的小丑 id 串 + 敲牌线（§3.4 硬性声明 4：换关/买牌后不得命中旧切分） */
+var SPLIT_CACHE = new Map();
+function splitHand(cards, jokerIds, knockLine){
+  var jk = (jokerIds || []).slice().sort();
+  var kl = (knockLine == null) ? 10 : knockLine;
+  var k = cards.map(function(c){ return c.id; }).sort(function(a, b){ return a - b; }).join(',') +
+          '|' + jk.join(',') + '|' + kl;
+  var hit = SPLIT_CACHE.get(k);
+  if (hit) return hit;
+  var r = computeSplit(cards, jk, kl);
+  if (SPLIT_CACHE.size > 4000) SPLIT_CACHE.clear();
+  SPLIT_CACHE.set(k, r);
+  return r;
+}
+
+function meldText(m){
+  if (m.type === 'run') return '顺子 ' + m.cards.map(function(c){ return rankText(c.r); }).join('-');
+  return '刻子 ' + m.cards.map(function(c){ return rankText(c.r); }).join('-');
+}
+function cardText(c){ return rankText(c.r) + SUITS[c.s]; }
+
+/* ==================================================================
+   计分 (§5.1)：严格五步 + 累计
+   ================================================================== */
+function calcScore(split, jokerIds, ctx){
+  ctx = ctx || {};
+  var knockLine  = ctx.knockLine  == null ? 10   : ctx.knockLine;
+  var money      = ctx.money      == null ? 0    : ctx.money;
+  var lastTierId = ctx.lastTierId == null ? null : ctx.lastTierId;
+
+  var tier = tierFor(split.M, split.mixed);
+  var runCount = 0, setCount = 0, i;
+  for (i = 0; i < split.melds.length; i++) {
+    if (split.melds[i].type === 'run') runCount++; else setCount++;
+  }
+  var deadCount = split.deadwood.length;
+
+  /* 牌面筹码（只算成组牌，散牌不进 chips） */
+  var cardChips = 0, meldChips = [];
+  for (i = 0; i < split.melds.length; i++) {
+    var m = split.melds[i], cc = 0;
+    for (var q = 0; q < m.cards.length; q++) cc += chipVal(m.cards[q].r);
+    cardChips += cc;
+    meldChips.push({ type:m.type, text: meldText(m), chips: cc });
+  }
+
+  var chipAdds = [], multAdds = [], multJokers = [];
+  for (i = 0; i < jokerIds.length; i++) {
+    var id = jokerIds[i], J = JOKERS[id];
+    if (!J) continue;
+    if (id === 'anvil') {
+      multAdds.push({ id:id, name:J.name, amount: 2 * setCount, note: '2 × ' + setCount + ' 个刻子' });
+    } else if (id === 'blade') {
+      multAdds.push({ id:id, name:J.name, amount: 2 * runCount, note: '2 × ' + runCount + ' 条顺子' });
+    } else if (id === 'cat') {
+      chipAdds.push({ id:id, name:J.name, amount: 4 * deadCount, note: '4 × ' + deadCount + ' 张散牌' });
+    } else if (id === 'safe') {
+      var okSafe = split.S <= knockLine;
+      chipAdds.push({ id:id, name:J.name, amount: okSafe ? 40 : 0,
+        note: okSafe ? ('散牌 ' + split.S + ' ≤ 敲牌线 ' + knockLine) : ('散牌 ' + split.S + ' > 敲牌线 ' + knockLine + '，未触发') });
+    } else if (id === 'repeat') {
+      var same = (lastTierId !== null && lastTierId === tier.id);
+      multAdds.push({ id:id, name:J.name, amount: same ? 3 : 0,
+        note: same ? ('与上次同为「' + tier.name + '」') : (lastTierId === null ? '本关首次宣告，不触发' : '上次是「' + TIERS[lastTierId].name + '」，不同') });
+    } else if (id === 'gold') {
+      multAdds.push({ id:id, name:J.name, amount: split.M === 10 ? 4 : 0,
+        note: split.M === 10 ? '金拉米（M = 10）' : ('M = ' + split.M + '，未金拉米') });
+    } else if (id === 'loan') {
+      var lv = Math.min(5, Math.floor(money / 4));
+      multAdds.push({ id:id, name:J.name, amount: lv, note: 'min(5, floor(' + money + ' / 4))' });
+    } else if (id === 'cleaner') {
+      multJokers.push({ id:id, name:J.name, factor: 1.5, active: split.M >= 9,
+        note: split.M >= 9 ? ('M = ' + split.M + ' ≥ 9') : ('M = ' + split.M + ' < 9，未触发') });
+    }
+  }
+
+  var jokerChipSum = 0, jokerMultSum = 0;
+  for (i = 0; i < chipAdds.length; i++)  jokerChipSum += chipAdds[i].amount;
+  for (i = 0; i < multAdds.length; i++)  jokerMultSum += multAdds[i].amount;
+
+  var chips = tier.baseChips + cardChips + jokerChipSum;      /* ① */
+  var mult  = tier.baseMult  + jokerMultSum;                  /* ② */
+  var raw   = chips * mult;                                   /* ③ */
+  var cur = raw;                                              /* ④ */
+  for (i = 0; i < multJokers.length; i++) {
+    if (multJokers[i].active) cur = Math.floor(cur * multJokers[i].factor);
+  }
+  var prePenalty = cur;
+  var penalty = split.S > knockLine;                          /* ⑤ */
+  var finalScore = penalty ? Math.floor(cur * 0.5) : cur;
+
+  return {
+    tier: tier, tierId: tier.id, tierName: tier.name,
+    baseChips: tier.baseChips, baseMult: tier.baseMult,
+    cardChips: cardChips, meldChips: meldChips,
+    chipAdds: chipAdds, multAdds: multAdds, multJokers: multJokers,
+    chips: chips, mult: mult, rawScore: raw, prePenaltyScore: prePenalty,
+    penalty: penalty, knockLine: knockLine, finalScore: finalScore,
+    M: split.M, S: split.S, mixed: split.mixed, hasRun: split.hasRun, hasSet: split.hasSet,
+    runCount: runCount, setCount: setCount, deadCount: deadCount,
+    gin: split.M === 10, ginBonus: 0,
+    melds: split.melds, deadwood: split.deadwood, meldIds: split.meldIds
+  };
+}
+
+/* 便于 QA / 控制台复算：解析 "5♥ 6♥ 7♥" 或 "5h 6h 7h" */
+var SUIT_CHAR = { '♠':0, '♥':1, '♦':2, '♣':3, 'S':0, 'H':1, 'D':2, 'C':3, 's':0, 'h':1, 'd':2, 'c':3 };
+function parseHand(str){
+  var out = [], toks = String(str).trim().split(/[\s,]+/);
+  for (var i = 0; i < toks.length; i++) {
+    var tk = toks[i]; if (!tk) continue;
+    var s = SUIT_CHAR[tk.charAt(tk.length - 1)];
+    if (s === undefined) throw new Error('未知花色: ' + tk);
+    var rk = tk.slice(0, -1).toUpperCase();
+    var r = rk === 'A' ? 1 : rk === 'J' ? 11 : rk === 'Q' ? 12 : rk === 'K' ? 13 : parseInt(rk, 10);
+    if (!(r >= 1 && r <= 13)) throw new Error('未知点数: ' + tk);
+    out.push({ r:r, s:s, id: s * 13 + (r - 1) });
+  }
+  return out;
+}
+
+/* ==================================================================
+   第二层 · 表现层（只读核心状态，不反向写核心判据）
+   第三层 · 平台层（本 Demo 只有随机数 + DOM 事件，全部收口在本段）
+   ================================================================== */
+var S = {
+  screen: 'TITLE',
+  rules: false,
+  /* 手牌排序（显示层，§3.5）：'suit'|'rank'|'group'；一局内记住、newRun() 回默认；不进 RunState / 不写 localStorage */
+  sortMode: 'suit',
+  run: { money:4, jokers:[], blindIdx:0, blindScores:[null, null, null] },
+  table: null,
+  shop: null,
+  last: null,
+  blindWin: null,
+  moneyFlashAt: 0
+};
+
+function blind(){ return BLINDS[S.run.blindIdx]; }
+function setMoney(v){
+  if (v !== S.run.money) { S.run.money = v; S.moneyFlashAt = Date.now(); }
+}
+
+/* ---------- 状态迁移 ---------- */
+function newRun(){
+  S.run = { money:4, jokers:[], blindIdx:0, blindScores:[null, null, null] };
+  S.table = null; S.shop = null; S.last = null; S.blindWin = null;
+  S.rules = false; S.moneyFlashAt = 0;
+  S.sortMode = 'suit';                                     /* 回 TITLE / 重开 / 再来一局 → 排序回默认档（§3.5） */
+  S.screen = 'TITLE';
+}
+
+function drawStock(){
+  var pool = JOKER_IDS.filter(function(id){ return S.run.jokers.indexOf(id) < 0; });
+  shuffle(pool);
+  var out = [];
+  for (var i = 0; i < 3; i++) out.push(pool[i] === undefined ? null : pool[i]);
+  return out;
+}
+
+/* 判据 11 / §8.3：首次商店（blindIdx===0）保证 3 个货位里至少 1 张 ≤¥4，否则玩家 ¥4 一张买不起 */
+function ensureFirstShopCheap(stock){
+  var ok = false, i;
+  for (i = 0; i < stock.length; i++) if (stock[i] && JOKERS[stock[i]].price <= 4) { ok = true; break; }
+  if (ok) return stock;
+  var cheapPool = JOKER_IDS.filter(function(id){
+    return JOKERS[id].price <= 4 && S.run.jokers.indexOf(id) < 0 && stock.indexOf(id) < 0;
+  });
+  if (!cheapPool.length) return stock;
+  shuffle(cheapPool);
+  var slot = Math.floor(Math.random() * stock.length);
+  if (slot >= stock.length) slot = 0;
+  stock[slot] = cheapPool[0];            /* 池已排除已在货架上的，不重复 */
+  return stock;
+}
+
+function enterShop(){
+  S.shop = { stock: drawStock() };
+  if (S.run.blindIdx === 0) ensureFirstShopCheap(S.shop.stock);
+  S.screen = 'SHOP';
+}
+function refreshShop(){
+  if (S.run.money < 2) return;
+  setMoney(S.run.money - 2);
+  S.shop.stock = drawStock();
+}
+function buyJoker(slot){
+  var id = S.shop.stock[slot];
+  if (!id) return;
+  if (S.run.jokers.length >= JOKER_MAX) return;
+  var price = JOKERS[id].price;
+  if (S.run.money < price) return;
+  setMoney(S.run.money - price);
+  S.run.jokers.push(id);
+  S.shop.stock[slot] = null;
+}
+
+function dealDeclaration(){
+  var b = blind();
+  var deck = shuffle(makeDeck());
+  var hand = deck.splice(0, 10);
+  S.table.hand = hand;
+  S.table.deck = deck;
+  S.table.discard = [];
+  S.table.drawsLeft = b.draws;
+  S.table.phase = 'idle';
+  S.table.selectedId = null;                              /* 选中按牌 id（§3.5），新发牌清空 */
+}
+function startBlind(){
+  var b = blind();
+  S.table = {
+    declsLeft: b.decls, drawsLeft: b.draws, accumulated: 0,
+    lastTierId: null, hand: [], deck: [], discard: [], phase: 'idle', selectedId: null
+  };
+  dealDeclaration();
+  S.table.declsLeft = b.decls;
+  S.table.accumulated = 0;
+  S.table.lastTierId = null;
+  S.screen = 'TABLE';
+}
+
+function handCmp(a, b){ return (a.s - b.s) || (a.r - b.r); }
+
+/* ==================================================================
+   显示层 · 手牌排序（§3.5）
+   纯函数：只决定「渲染遍历 hand 的次序」。不写回 hand、不喂给 splitHand / doDeclare、
+   不消耗随机数；split 必须是实时提示用的同一份对象（只读）。
+   ================================================================== */
+var SORT_MODES = ['suit', 'rank', 'group'];               /* 循环顺序写死：花色 → 点数 → 成组 */
+var SORT_LABEL = { suit:'花色', rank:'点数', group:'成组' };
+var SORT_DESC = {
+  suit:  '按花色 ♠♥♦♣ 升序，同花色内点数升序、A 最前',
+  rank:  '按点数升序（A=1 最前），同点数按花色升序',
+  group: '按当前切分成组串联：顺子在前 → 刻子在中 → 散牌最后'
+};
+function sortRankCmp(a, b){ return (a.r - b.r) || (a.s - b.s); }
+/* 返回 { cards: 显示次序数组, blockStart: 与 cards 对齐的块首标记（仅成组档有值）} */
+function sortPlan(cards, mode, split){
+  if (SORT_MODES.indexOf(mode) < 0) mode = 'suit';
+  if (mode === 'suit') return { cards: cards.slice().sort(handCmp), blockStart: [] };
+  /* 「点数」档；「成组」档在无组合（M=0）时退化成同一顺序（§3.5 第 5 条） */
+  if (mode === 'rank' || !split || !split.melds || !split.melds.length)
+    return { cards: cards.slice().sort(sortRankCmp), blockStart: [] };
+
+  var out = [], blockStart = [], seen = {};
+  /* 块序 = §3.4 4c 规范键：类型（顺子 0 → 刻子 1）→ 组合内最小点数升序 → 组合长度降序 */
+  var melds = split.melds.slice().sort(function(x, y){
+    var a = canonMeldKey(x), b = canonMeldKey(y);
+    return (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]);
+  });
+  var firstBlock = true;
+  function pushBlock(list){
+    var started = false;
+    for (var i = 0; i < list.length; i++) {
+      var c = list[i];
+      if (seen[c.id]) continue;
+      seen[c.id] = true;
+      /* 块首卡（首块除外）拿 is-block-start：margin-left 8px 与 gap 8px 叠加成 16px */
+      blockStart.push(!started && !firstBlock);
+      started = true;
+      out.push(c);
+    }
+    firstBlock = false;
+  }
+  for (var m = 0; m < melds.length; m++) {
+    var cs = melds[m].cards.slice();
+    if (melds[m].type === 'run') cs.sort(function(x, y){ return x.r - y.r; });   /* 顺子：点数升序 */
+    else cs.sort(function(x, y){ return x.s - y.s; });                            /* 刻子：花色升序 */
+    pushBlock(cs);
+  }
+  pushBlock(split.deadwood.slice().sort(sortRankCmp));    /* 散牌块永远垫底：点数升序 → 花色升序 */
+  /* 兜底（正常不触发）：split 与 cards 是同一份手牌，这里只保证不丢牌 */
+  pushBlock(cards.filter(function(c){ return !seen[c.id]; }).sort(sortRankCmp));
+  return { cards: out, blockStart: blockStart };
+}
+function sortHand(cards, mode, split){ return sortPlan(cards, mode, split).cards; }
+/* 点排序按钮只做两件事：改 S.sortMode + 触发一次重渲染（不碰 hand / deck / discard / 随机数） */
+function cycleSort(){
+  if (S.screen !== 'TABLE') return;                       /* 模态 / 非牌桌不生效（§3.5） */
+  S.sortMode = SORT_MODES[(SORT_MODES.indexOf(S.sortMode) + 1) % SORT_MODES.length];
+}
+function sortLabel(){ return '排序：' + SORT_LABEL[S.sortMode]; }
+function sortTitle(){
+  var nxt = SORT_MODES[(SORT_MODES.indexOf(S.sortMode) + 1) % SORT_MODES.length];
+  return '当前：' + SORT_LABEL[S.sortMode] + '（' + SORT_DESC[S.sortMode] + '）。点击切到：' + SORT_LABEL[nxt];
+}
+
+function drawDeck(){
+  var t = S.table;
+  if (S.screen !== 'TABLE') return;                       /* 模态下不得越层操作（D6） */
+  if (t.hand.length !== 10 || t.drawsLeft <= 0 || t.phase !== 'idle') return;
+  var c = t.deck.pop();
+  if (!c) return;
+  t.hand.push(c); t.hand.sort(handCmp);
+  t.drawsLeft--;
+  t.phase = 'drew'; t.selectedId = null;
+}
+function drawDiscard(){
+  var t = S.table;
+  if (S.screen !== 'TABLE') return;                       /* D6 */
+  if (t.hand.length !== 10 || t.drawsLeft <= 0 || t.phase !== 'idle') return;
+  if (!t.discard.length) return;
+  var c = t.discard.pop();
+  t.hand.push(c); t.hand.sort(handCmp);
+  t.drawsLeft--;
+  t.phase = 'drew'; t.selectedId = null;
+}
+function selectCard(id){
+  var t = S.table;
+  if (S.screen !== 'TABLE') return;                       /* D6 */
+  if (t.hand.length !== 11) return;
+  t.selectedId = (t.selectedId === id) ? null : id;       /* 选中跟着牌走，不跟着格子走（§3.5） */
+}
+function doDiscard(){
+  var t = S.table;
+  if (S.screen !== 'TABLE') return;                       /* D6 */
+  if (t.hand.length !== 11 || t.selectedId == null) return;
+  var pos = -1;
+  for (var i = 0; i < t.hand.length; i++) if (t.hand[i].id === t.selectedId) { pos = i; break; }
+  if (pos < 0) return;
+  var c = t.hand.splice(pos, 1)[0];
+  t.discard.push(c);
+  t.selectedId = null; t.phase = 'idle';
+  if (t.drawsLeft <= 0) { doDeclare(); return; }   /* 摸牌次数用尽 → 强制自动宣告 */
+}
+function doDeclare(){
+  var t = S.table, b = blind();
+  if (S.screen !== 'TABLE') return;                       /* D6：防模态下重复结算刷分 */
+  if (t.hand.length !== 10) return;
+  var sp = splitHand(t.hand, S.run.jokers, b.knockLine);
+  var res = calcScore(sp, S.run.jokers, {
+    knockLine: b.knockLine, money: S.run.money, lastTierId: t.lastTierId
+  });
+  t.accumulated += res.finalScore;
+  if (res.gin) { res.ginBonus = 2; setMoney(S.run.money + 2); }   /* Gin 额外 +2 金钱 */
+  t.lastTierId = res.tierId;
+  t.declsLeft--;
+  S.last = res;
+  S.screen = 'HAND_RESULT';
+}
+function afterHandResult(){
+  var t = S.table, b = blind();
+  if (S.screen !== 'HAND_RESULT') return;                 /* D6 */
+  if (t.accumulated >= b.target) { finishBlind(true); return; }
+  if (t.declsLeft <= 0) { finishBlind(false); return; }
+  dealDeclaration();
+  S.screen = 'TABLE';
+}
+function finishBlind(win){
+  var b = blind();
+  S.blindWin = win;
+  if (win) {
+    S.run.blindScores[S.run.blindIdx] = { score: S.table.accumulated, target: b.target };
+    setMoney(S.run.money + b.reward);
+  }
+  S.screen = 'BLIND_RESULT';
+}
+function afterBlindResult(){
+  if (S.screen !== 'BLIND_RESULT') return;                /* D6 */
+  if (S.blindWin) {
+    if (S.run.blindIdx === BLINDS.length - 1) { S.screen = 'WIN'; return; }
+    S.run.blindIdx++;
+    enterShop();
+  } else {
+    S.screen = 'LOSE';                                     /* 未达标 → LOSE（§9.1 硬性流转 1） */
+  }
+}
+
+/* ==================================================================
+   DOM 拼装
+   ================================================================== */
+function tipWrap(html, why){
+  if (!why) return html;
+  return '<span class="tip" title="' + why + '">' + html + '</span>';
+}
+function button(o){
+  var attrs = 'data-act="' + o.act + '"';
+  if (o.data) for (var k in o.data) attrs += ' data-' + k + '="' + o.data[k] + '"';
+  var cls = 'btn ' + (o.variant === 'primary' ? 'btn--primary' : 'btn--secondary') + (o.cls ? ' ' + o.cls : '');
+  var why = o.why || '';
+  var b = '<button class="' + cls + '" ' + attrs + (o.disabled ? ' disabled' : '') +
+          ' title="' + why + '">' + o.label + '</button>';
+  return o.disabled ? '<span class="tip" title="' + why + '">' + b + '</span>' : b;
+}
+
+function cardHTML(c, extra){
+  var red = isRedSuit(c.s) ? ' is-red' : '';
+  /* 点击载荷给牌 id（§3.5：选中按牌的实体跟踪，不按下标） */
+  return '<button class="card' + red + (extra ? ' ' + extra : '') + '" data-act="select" data-id="' + c.id + '"' +
+         ' title="' + rankText(c.r) + SUITS[c.s] + '">' +
+         '<span class="rank">' + rankText(c.r) + '</span>' +
+         '<span class="suit">' + SUITS[c.s] + '</span>' +
+         '<span class="big">' + SUITS[c.s] + '</span></button>';
+}
+function bigCardFace(c){
+  var red = isRedSuit(c.s) ? ' is-red' : '';
+  return '<span class="card card--big' + red + '">' +
+         '<span class="rank">' + rankText(c.r) + '</span>' +
+         '<span class="suit">' + SUITS[c.s] + '</span>' +
+         '<span class="big">' + SUITS[c.s] + '</span></span>';
+}
+function jokerStrip(id){
+  var J = JOKERS[id];
+  return '<div class="jstrip" style="--tone:' + J.tone + '" title="' + J.full + '">' +
+         '<span class="jico">' + J.glyph + '</span>' +
+         '<span class="jname">' + J.name + '</span></div>';
+}
+function jokerSlots(filled){
+  var h = '';
+  for (var i = 0; i < JOKER_MAX; i++) {
+    h += filled[i] ? jokerStrip(filled[i]) : '<div class="slot-empty"></div>';
+  }
+  return h;
+}
+
+/* ---------- TITLE ---------- */
+function viewTitle(){
+  return '<div class="screen screen--title">' +
+    '<div class="title-deck">' +
+      '<span class="cardback cardback--mini"><i></i></span>' +
+      '<span class="cardback cardback--mini"><i></i></span>' +
+      '<span class="cardback cardback--mini"><i></i></span>' +
+    '</div>' +
+    '<h1 class="hero">金拉米 × 肉鸽卡牌</h1>' +
+    '<p class="tagline">摸牌 → 凑组 → 弃牌 → 敲牌，凑够分过关</p>' +
+    '<div class="row">' +
+      button({ label:'开始', act:'start', variant:'primary' }) +
+      button({ label:'玩法说明', act:'rules', variant:'secondary' }) +
+    '</div>' +
+    '<p class="footnote">三关制 · 单文件 · 无存档</p>' +
+  '</div>';
+}
+
+/* ---------- SHOP ---------- */
+function viewShop(){
+  if (!S.shop) S.shop = { stock: drawStock() };   /* 自愈：SHOP 只能由 enterShop 进入，但渲染层不因此抛错 */
+  var st = S.shop.stock, money = S.run.money, full = S.run.jokers.length >= JOKER_MAX;
+  var cards = '';
+  for (var i = 0; i < st.length; i++) {
+    var id = st[i];
+    if (!id) { cards += '<div class="shopcard shopcard--empty">已购买</div>'; continue; }
+    var J = JOKERS[id];
+    var poor = money < J.price;
+    var dis = poor || full;
+    var why = full ? '已持有 5 张小丑，达到上限' : (poor ? '金钱不足，还差 ¥' + (J.price - money) : '');
+    cards += '<div class="shopcard">' +
+      '<div class="ico" style="--tone:' + J.tone + '">' + J.glyph + '</div>' +
+      '<div class="sc-name">' + J.name + '</div>' +
+      '<div class="sc-desc">' + J.short + '</div>' +
+      '<div class="sc-price' + (poor ? ' is-poor' : '') + '">¥' + J.price + '</div>' +
+      button({ label:'买', act:'buy', data:{ idx:i }, variant:'primary', disabled:dis, why:why }) +
+    '</div>';
+  }
+  var owned = '', label = '小丑 ' + S.run.jokers.length + '/' + JOKER_MAX;
+  if (full) label = '! 已满 ' + JOKER_MAX + ' 张';
+  for (var k = 0; k < JOKER_MAX; k++) {
+    owned += S.run.jokers[k] ? jokerStrip(S.run.jokers[k]) : '<div class="slot-empty"></div>';
+  }
+  var flash = (Date.now() - S.moneyFlashAt < 220) ? ' is-flash' : '';
+  var canRefresh = money >= 2;
+  return '<div class="screen screen--shop">' +
+    '<div class="topbar">' +
+      '<div class="tb-left"><span class="pill">第 ' + (S.run.blindIdx + 1) + '/3 关 · 商店</span></div>' +
+      '<div class="tb-right"><span class="num money money--40' + flash + '">¥' + money + '</span></div>' +
+    '</div>' +
+    '<div class="shelf">' + cards + '</div>' +
+    '<div class="owned">' +
+      '<span class="lbl' + (full ? ' is-full' : '') + '">' + label + '</span>' +
+      '<div class="owned-list">' + owned + '</div>' +
+    '</div>' +
+    '<div class="bottombar">' +
+      button({ label:'刷新 −¥2', act:'refresh', variant:'secondary',
+               disabled: !canRefresh, why: canRefresh ? '' : '金钱不足 ¥2' }) +
+      button({ label:'继续 →', act:'shop-next', variant:'primary' }) +
+    '</div>' +
+  '</div>';
+}
+
+/* ---------- TABLE ---------- */
+/* inertWhenModal=true：模态（HAND_RESULT / BLIND_RESULT）覆盖时底层牌桌 inert，Tab/程序都点不到（D6） */
+function viewTable(inertWhenModal){
+  var t = S.table, b = blind();
+  var sp = splitHand(t.hand, S.run.jokers, b.knockLine);
+  var res = calcScore(sp, S.run.jokers, { knockLine:b.knockLine, money:S.run.money, lastTierId:t.lastTierId });
+
+  var pct = Math.max(0, Math.min(100, b.target > 0 ? (t.accumulated / b.target) * 100 : 0));
+  var isFull = t.accumulated >= b.target;
+
+  /* 顶部 pills */
+  var pillar = '<span class="pill">第 ' + b.idx + ' 关 · ' + b.name + '</span>' +
+    '<span class="pill' + (b.knockLine <= 5 ? ' pill--danger' : '') + '">敲牌线 <span class="num">' + b.knockLine + '</span></span>';
+
+  /* 状态带 */
+  var decls = '';
+  for (var i = 0; i < b.decls; i++)
+    decls += '<span class="declcell' + (i < b.decls - t.declsLeft ? ' is-used' : '') + '"></span>';
+  var drawsLeft = t.drawsLeft;
+  var badge = res.penalty ? ' <span class="badge" title="散牌点数 ' + res.S + ' > 敲牌线 ' + res.knockLine + '，本次得分 ×0.5 向下取整">×0.5</span>' : '';
+  var elevenNote = t.hand.length === 11 ? ' <span class="badge badge--note" title="手牌 11 张，必须先弃 1 张才能宣告">先弃 1 张</span>' : '';
+  var hint1 = 'M ' + res.M + ' · S ' + res.S + ' · ' + res.tierName;
+
+  /* 手牌（§3.5 显示层排序：hand 数组不动，只改渲染遍历次序；块间隔靠 is-block-start） */
+  var plan = sortPlan(t.hand, S.sortMode, sp);
+  var show = plan.cards;
+  var handHTML = '';
+  for (var h = 0; h < show.length; h++) {
+    var c = show[h];
+    var cls = '';
+    if (show.length === 11) cls += (c.id === t.selectedId ? 'is-selectable is-selected' : 'is-selectable');
+    else cls += 'is-inert';
+    if (res.meldIds[c.id]) cls += ' is-meld'; else cls += ' is-dead';
+    if (plan.blockStart[h]) cls += ' is-block-start';
+    handHTML += cardHTML(c, cls);
+  }
+
+  /* 成组归属文字行 */
+  var parts = [];
+  for (var m = 0; m < sp.melds.length; m++) parts.push(meldText(sp.melds[m]));
+  var meldLine = parts.length ? parts.join(' · ') : '无组合（散手）';
+
+  /* 小丑列 */
+  var jcol = '<div class="lbl">小丑 ' + S.run.jokers.length + '/' + JOKER_MAX + '</div>';
+  for (var j = 0; j < JOKER_MAX; j++) jcol += S.run.jokers[j] ? jokerStrip(S.run.jokers[j]) : '<div class="slot-empty"></div>';
+
+  /* 操作按钮是否可用 + 原因 */
+  var canDraw = (t.hand.length === 10 && t.drawsLeft > 0);
+  var whyDraw = t.hand.length === 11 ? '手牌 11 张，请先弃 1 张' : (t.drawsLeft <= 0 ? '摸牌次数已用完' : '');
+  var canDrawDiscard = canDraw && t.discard.length > 0;
+  var whyDrawDiscard = t.hand.length === 11 ? '手牌 11 张，请先弃 1 张'
+                     : (t.drawsLeft <= 0 ? '摸牌次数已用完' : (t.discard.length === 0 ? '弃牌堆为空，无可摸的明牌' : ''));
+  var canDiscard = (t.hand.length === 11 && t.selectedId != null);
+  var whyDiscard = t.hand.length === 10 ? '手牌只有 10 张，请先摸 1 张' : (t.selectedId == null ? '请先选中 1 张要弃掉的牌' : '');
+  var canDeclare = (t.hand.length === 10 && t.drawsLeft > 0);
+  var whyDeclare = t.hand.length === 11 ? '手牌 11 张，必须先弃回 10 张才能宣告' : (t.drawsLeft <= 0 ? '摸牌次数已用完，将自动宣告' : '');
+
+  var discardPile = t.discard.length
+    ? '<button class="pile" data-act="draw-discard"' + (canDrawDiscard ? '' : ' disabled') +
+      ' title="' + (canDrawDiscard ? '摸弃牌堆顶：' + cardText(t.discard[t.discard.length - 1]) : whyDrawDiscard) + '">' +
+      '<span class="card card--big" style="position:absolute;left:4px;top:0">' +
+        '<span class="rank">' + rankText(t.discard[t.discard.length - 1].r) + '</span>' +
+        '<span class="suit">' + SUITS[t.discard[t.discard.length - 1].s] + '</span>' +
+        '<span class="big">' + SUITS[t.discard[t.discard.length - 1].s] + '</span>' +
+      '</span></button>'
+    : '<button class="pile" data-act="draw-discard" disabled title="弃牌堆为空，无可摸的明牌">' +
+      '<span class="slot-empty slot-empty--pile" style="position:absolute;left:0;top:4px"></span></button>';
+
+  var deckPile = '<button class="pile" data-act="draw-deck"' + (canDraw ? '' : ' disabled') +
+      ' title="' + (canDraw ? '摸牌堆顶（暗牌）' : whyDraw) + '">' +
+      '<span class="cbk b1"></span><span class="cbk b2"></span><span class="cbk b3"><i></i></span></button>';
+
+  var flash = (Date.now() - S.moneyFlashAt < 220) ? ' is-flash' : '';
+
+  return '<div class="screen screen--table"' + (inertWhenModal ? ' inert' : '') + '>' +
+    /* 顶栏 */
+    '<div class="topbar">' +
+      '<div class="tb-left">' + pillar + '</div>' +
+      '<div class="tb-right">' +
+        '<div class="progwrap">' +
+          '<div class="prog-nums"><span class="a">' + t.accumulated + '</span>' +
+            '<span class="b">/ ' + b.target + '</span></div>' +
+          '<div class="progress' + (isFull ? ' is-full' : '') + '"><i style="width:' + pct + '%"></i></div>' +
+        '</div>' +
+        '<span class="num money money--24' + flash + '">¥' + S.run.money + '</span>' +
+        button({ label:'玩法说明', act:'rules', variant:'secondary', cls:'btn--sm' }) +
+      '</div>' +
+    '</div>' +
+    /* 状态带 */
+    '<div class="band">' +
+      '<div class="band-left">' +
+        '<span class="lbl">叫牌</span>' +
+        '<span class="declcells" title="本关剩余叫牌次数：' + t.declsLeft + ' / ' + b.decls + '">' + decls + '</span>' +
+        '<span class="num draws' + (drawsLeft <= 0 ? ' is-zero' : '') + '">' + drawsLeft + '</span>' +
+        '<span class="lbl">摸牌次数</span>' +
+      '</div>' +
+      '<div class="band-right">' +
+        '<div class="hint1">' + hint1 + elevenNote + '</div>' +
+        '<div class="hint2"><span>预估 ' + res.finalScore + '</span>' + badge + '</div>' +
+      '</div>' +
+    '</div>' +
+    /* 牌桌区 */
+    '<div class="tablearea">' +
+      '<div class="pilecol">' +
+        '<div class="pileblock">' + deckPile + '<div class="pilelab num">' + t.deck.length + ' 张</div></div>' +
+        '<div class="pileblock">' + discardPile + '<div class="pilelab num">弃牌 ' + t.discard.length + '</div></div>' +
+      '</div>' +
+      '<div class="mid">' +
+        /* 排序控件：.mid 内、.hand 之前一行空壳；恒可用、不加 disabled（模态下随整屏 inert 失焦） */
+        '<div class="sorthd">' + button({
+          label: sortLabel(), act:'sort', variant:'secondary', cls:'btn--sort', why: sortTitle()
+        }) + '</div>' +
+        '<div class="hand' + (S.sortMode === 'group' ? ' hand--group' : '') + '">' + handHTML + '</div>' +
+        '<div class="meldline">' + meldLine + '</div>' +
+      '</div>' +
+      '<div class="jcol">' + jcol + '</div>' +
+    '</div>' +
+    /* 操作栏 */
+    '<div class="actionbar">' +
+      '<div class="left">' +
+        button({ label:'摸牌堆', act:'draw-deck', variant:'secondary', disabled:!canDraw, why:whyDraw }) +
+        button({ label:'摸弃牌堆', act:'draw-discard', variant:'secondary', disabled:!canDrawDiscard, why:whyDrawDiscard }) +
+        button({ label:'弃牌', act:'discard', variant:'secondary', disabled:!canDiscard, why:whyDiscard }) +
+      '</div>' +
+      button({ label:'宣告', act:'declare', variant:'primary', disabled:!canDeclare, why:whyDeclare }) +
+    '</div>' +
+  '</div>';
+}
+
+/* ---------- HAND_RESULT ---------- */
+function viewHandResult(){
+  var r = S.last, b = blind(), t = S.table;
+  if (!r) return '';
+  function row(label, sub, value, cls){
+    return '<div class="row-item"><span class="rl">' + label +
+      (sub ? '<span class="sub">' + sub + '</span>' : '') +
+      '</span><span class="rv ' + (cls || 'v-plain') + '">' + value + '</span></div>';
+  }
+  var cardSub = r.meldChips.map(function(m){ return m.text + ' ' + m.chips; }).join(' + ');
+  var chipJoker = r.chipAdds.length
+    ? r.chipAdds.map(function(a){ return a.name + ' +' + a.amount; }).join('、')
+    : '无';
+  var multJoker = r.multAdds.length
+    ? r.multAdds.map(function(a){ return a.name + ' +' + a.amount; }).join('、')
+    : '无';
+  var multJ = r.multJokers.length
+    ? r.multJokers.map(function(a){ return a.name + ' ×' + a.factor + (a.active ? '' : '（未触发）'); }).join('、')
+    : '无';
+  var penVal, penCls;
+  if (r.penalty) { penVal = r.prePenaltyScore + ' → ' + r.finalScore + '（×0.5）'; penCls = 'v-pen'; }
+  else { penVal = '未触发（S ' + r.S + ' ≤ ' + r.knockLine + '）'; penCls = 'v-plain'; }
+
+  var sumUp = row('牌型档位', '', r.tierName + '（' + r.M + ' 张成组）', r.gin ? 'v-money' : 'v-plain') +
+    row('基础筹码', '', r.baseChips, 'v-chips') +
+    row('牌面筹码', cardSub ? '(' + cardSub + ')' : '(无成组牌)', r.cardChips, 'v-chips') +
+    row('小丑筹码', '', chipJoker, 'v-chips') +
+    row('基础倍率', '', r.baseMult, 'v-mult') +
+    row('小丑倍率', '', multJoker, 'v-mult') +
+    row('乘法小丑', '', multJ, 'v-mult') +
+    row('敲牌线惩罚', '敲牌线 ' + r.knockLine + ' 点', penVal, penCls);
+
+  var ginNote = r.ginBonus ? '<div class="accumline" style="margin-top:8px"><span class="v-money">金拉米额外 +¥' + r.ginBonus + ' 金钱</span></div>' : '';
+
+  return '<div class="overlay">' +
+    '<div class="modal">' +
+      '<div class="tiername' + (r.gin ? ' is-gin' : '') + '">' + r.tierName + '</div>' +
+      '<div class="rows">' + sumUp +
+        row('筹码 × 倍率 合计', '', r.chips + ' × ' + r.mult, 'v-plain') +
+      '</div>' +
+      '<div class="divider"></div>' +
+      '<div class="score-label">本次得分</div>' +
+      '<div class="score">' + r.finalScore + '</div>' +
+      '<div class="accumline"><span class="a">累计 ' + t.accumulated + '</span><span class="b">/ 目标 ' + b.target + '</span></div>' +
+      ginNote +
+      '<div class="cta">' + button({ label:'继续', act:'hr-next', variant:'primary' }) + '</div>' +
+    '</div>' +
+  '</div>';
+}
+
+/* ---------- BLIND_RESULT ---------- */
+function viewBlindResult(){
+  var t = S.table, b = blind(), win = S.blindWin;
+  var headline = win ? '过关' : '未达标';
+  var btn;
+  /* §9.1/§9.2 v1.2：未达标 → 唯一按钮「查看结算 →」，跳到 LOSE（此处不得出现「重开」） */
+  if (!win) btn = button({ label:'查看结算 →', act:'br-next', variant:'primary' });
+  else if (S.run.blindIdx === BLINDS.length - 1) btn = button({ label:'通关结算', act:'br-next', variant:'primary' });
+  else btn = button({ label:'进入商店 →', act:'br-next', variant:'primary' });
+  return '<div class="overlay">' +
+    '<div class="modal modal--br">' +
+      '<div class="br-big ' + (win ? 'is-win' : 'is-fail') + '">' + headline + '</div>' +
+      '<div class="br-blind">第 ' + b.idx + ' 关 · ' + b.name + '</div>' +
+      '<div class="br-nums"><span class="a">' + t.accumulated + '</span><span class="b">/ ' + b.target + '</span></div>' +
+      (win ? '<div class="br-reward">奖励 +¥' + b.reward + '</div>' : '') +
+      '<div class="br-money">当前金钱 ¥' + S.run.money + '</div>' +
+      '<div class="cta">' + btn + '</div>' +
+    '</div>' +
+  '</div>';
+}
+
+/* ---------- WIN ---------- */
+function viewWin(){
+  var rows = '';
+  for (var i = 0; i < BLINDS.length; i++) {
+    var s = S.run.blindScores[i];
+    rows += '<div>' + BLINDS[i].name + ' ' + (s ? s.score : 0) + '<span class="b"> / ' + BLINDS[i].target + '</span></div>';
+  }
+  var js = '';
+  for (var j = 0; j < S.run.jokers.length; j++) {
+    var J = JOKERS[S.run.jokers[j]];
+    js += '<div class="end-jokers" style="align-items:center">' + jokerStrip(S.run.jokers[j]) +
+          '<div class="joker-desc">' + J.short + '</div></div>';
+  }
+  return '<div class="screen screen--end">' +
+    '<div class="end-big is-win">通关</div>' +
+    '<div class="end-list">' + rows + '</div>' +
+    '<div class="end-money">总金钱 ¥' + S.run.money + '</div>' +
+    '<div class="end-jokers">' + (js || '<div class="joker-desc">本局未持有小丑牌</div>') + '</div>' +
+    '<div class="row">' + button({ label:'再来一局', act:'restart', variant:'primary' }) + '</div>' +
+  '</div>';
+}
+
+/* ---------- LOSE ---------- */
+function viewLose(){
+  var b = blind(), t = S.table;
+  var lack = Math.max(0, b.target - t.accumulated);
+  var reason = b.decls + ' 次叫牌打完，还差 ' + lack + ' 分';
+  return '<div class="screen screen--end">' +
+    '<div class="end-big is-fail">失败</div>' +
+    '<div class="blindline">卡在第 ' + b.idx + ' 关 · ' + b.name + '</div>' +
+    '<div class="br-nums" style="margin-top:4px"><span class="a">' + t.accumulated + '</span>' +
+      '<span class="b">/ ' + b.target + '</span></div>' +
+    '<div class="end-reason">' + reason + '</div>' +
+    '<div class="row">' + button({ label:'重开', act:'restart', variant:'primary' }) + '</div>' +
+  '</div>';
+}
+
+/* ---------- 规则面板 ---------- */
+function viewRules(){
+  var jr = '';
+  for (var i = 0; i < JOKER_IDS.length; i++) {
+    var J = JOKERS[JOKER_IDS[i]];
+    jr += '<div class="rules-joker">' +
+      '<span class="jico" style="--tone:' + J.tone + '">' + J.glyph + '</span>' +
+      '<span class="jn">' + J.name + '</span>' +
+      '<span class="jp">¥' + J.price + '</span>' +
+      '<span class="jd">' + J.short + '</span></div>';
+  }
+  return '<div class="overlay">' +
+    '<div class="modal modal--rules">' +
+      '<div class="rules-head"><h2>玩法说明</h2>' +
+        button({ label:'×', act:'close-rules', variant:'secondary', cls:'btn--icon', title:'关闭' }) + '</div>' +
+      '<div class="rules-body">' +
+        '<h3>1 · 一局怎么走</h3>' +
+        '<p>一局 <b>3 关</b>（小盲 200 分 → 大盲 350 分 → 首领 600 分），每关最多 <b>3 次叫牌</b>。' +
+           '每次叫牌发 10 张手牌、最多摸 N 次牌：<b>摸 1 张 → 弃 1 张</b>（把手牌凑成组合），然后点「宣告」敲牌结算。' +
+           '累计分 ≥ 目标分立即过关；3 次叫牌用完还没达标就失败。摸牌次数用尽会自动宣告。</p>' +
+        '<h3>2 · 怎么凑牌</h3>' +
+        '<p>顺子：同花色、点数连续，3~5 张（<b>A 只能当 1</b>，所以 A-2-3 合法、Q-K-A 不合法）。' +
+           '刻子：同点数、花色不限，3~4 张。<b>2 张同点数不算组合</b>（对子无效）。' +
+           '一张牌不能同时属于两个组合。4 张同点数可以整组当刻子，也可以拆成 3 张刻子 + 1 张散牌，由最优切分替你择优：' +
+           '先比成组张数 M（越大越好）→ 再比散牌点数 S（越小越好）→ 再比是否混组。</p>' +
+        '<h3>3 · 怎么算分</h3>' +
+        '<p>得分 = <span class="v-chips">筹码</span> × <span class="v-mult">倍率</span>。' +
+           '<span class="v-chips">筹码</span> = 档位基础筹码 + 所有<b>成组牌</b>的筹码值（A 算 11、J/Q/K 算 10）+ 小丑加成；' +
+           '<span class="v-mult">倍率</span> = 档位基础倍率 + 小丑加成。' +
+           '<b>散牌不进筹码</b>，它只干两件事：靠张数决定档位、靠点数决定要不要吃惩罚。' +
+           '散牌点数 > 本关<span class="v-pen">敲牌线</span> → 本次得分 <span class="v-pen">×0.5</span>（向下取整）。' +
+           '乘法小丑在惩罚<b>之前</b>结算。10 张全部成组 = 金拉米（<span class="v-money">额外 +¥2</span>）。</p>' +
+        '<p>档位表（成组张数 M 决定）：散手 M=0 → 10 / 1 · 单组 M=3~4 → 40 / 2 · 双组 M=6~8 → 70 / 3 · ' +
+           '混组双组 M=6~8 → 100 / 4 · 敲牌 M=9 → 140 / 5 · 混组敲牌 M=9 → 180 / 6 · 金拉米 M=10 → 260 / 8。' +
+           '「混组」= 同一份切分里同时有顺子和刻子。</p>' +
+        '<h3>4 · 小丑牌 8 张</h3>' + jr +
+      '</div>' +
+      '<div class="rules-foot">' + button({ label:'关闭', act:'close-rules', variant:'secondary' }) + '</div>' +
+    '</div>' +
+  '</div>';
+}
+
+/* ---------- 渲染 ---------- */
+function render(){
+  var app = document.getElementById('app');
+  var html = '';
+  if (S.screen === 'TITLE') html = viewTitle();
+  else if (S.screen === 'SHOP') html = viewShop();
+  else if (S.screen === 'TABLE') html = viewTable(S.rules);   /* 规则面板也覆盖在牌桌之上（D6） */
+  else if (S.screen === 'HAND_RESULT') html = viewTable(true) + viewHandResult();
+  else if (S.screen === 'BLIND_RESULT') html = viewTable(true) + viewBlindResult();
+  else if (S.screen === 'WIN') html = viewWin();
+  else if (S.screen === 'LOSE') html = viewLose();
+  if (S.rules) html += viewRules();
+  app.innerHTML = html;
+}
+
+/* ---------- 事件（唯一入口，全部走 click 委托） ---------- */
+function onClick(e){
+  var el = e.target.closest ? e.target.closest('[data-act]') : null;
+  if (!el) return;
+  if (el.hasAttribute && el.hasAttribute('disabled')) return;
+  var act = el.getAttribute('data-act');
+  /* D6：模态打开时，底层牌桌类动作一律不生效（键盘 / 程序触发都拦） */
+  if (S.screen !== 'TABLE' &&
+      (act === 'select' || act === 'draw-deck' || act === 'draw-discard' ||
+       act === 'discard' || act === 'declare' || act === 'sort')) return;
+  switch (act) {
+    case 'start':       newRun(); enterShop(); break;
+    case 'rules':       S.rules = true; break;
+    case 'close-rules': S.rules = false; break;
+    case 'buy':         buyJoker(parseInt(el.getAttribute('data-idx'), 10)); break;
+    case 'refresh':     refreshShop(); break;
+    case 'shop-next':   startBlind(); break;
+    case 'select':      selectCard(parseInt(el.getAttribute('data-id'), 10)); break;
+    case 'sort':        cycleSort(); break;
+    case 'draw-deck':   drawDeck(); break;
+    case 'draw-discard':drawDiscard(); break;
+    case 'discard':     doDiscard(); break;
+    case 'declare':     doDeclare(); break;
+    case 'hr-next':     afterHandResult(); break;
+    case 'br-next':     afterBlindResult(); break;
+    case 'restart':     newRun(); break;
+    default: return;
+  }
+  render();
+}
+
+function init(){
+  var app = document.getElementById('app');
+  app.addEventListener('click', onClick);
+  render();
+}
+
+/* QA / 控制台复算入口 */
+if (typeof window !== 'undefined') {
+  window.__game = {
+    SUITS: SUITS, RANK_TEXT: RANK_TEXT, BLINDS: BLINDS, TIERS: TIERS,
+    JOKERS: JOKERS, JOKER_IDS: JOKER_IDS, JOKER_MAX: JOKER_MAX,
+    chipVal: chipVal, rankText: rankText, makeDeck: makeDeck, shuffle: shuffle,
+    enumerateMelds: enumerateMelds, computeSplit: computeSplit, splitHand: splitHand,
+    tierFor: tierFor, calcScore: calcScore, meldText: meldText, cardText: cardText,
+    parseHand: parseHand, state: S,
+    /* §3.5 显示层排序（纯函数，不写回 hand / 不碰缓存键）：sortHand(hand, mode, split) → 显示次序数组 */
+    sortHand: sortHand, sortPlan: sortPlan, SORT_MODES: SORT_MODES, SORT_LABEL: SORT_LABEL,
+    SPLIT_CACHE: SPLIT_CACHE,
+    /* 供 QA 走「真点击路径」而非直接调 API：传入伪造事件即可驱动状态机 */
+    _onClick: onClick, _render: render,
+    /* 一步到位的复算：simulate('5♥ 6♥ 7♥ ...', ['anvil'], {knockLine:10, money:4, lastTierId:null})
+       切分按当前小丑 + 敲牌线选（§3.4 4a），保证提示的预估 == 最终得分 */
+    simulate: function(handText, jokerIds, ctx){
+      var c0 = ctx || {};
+      var jk = jokerIds || [];
+      var kl = c0.knockLine == null ? 10 : c0.knockLine;
+      var cards = parseHand(handText);
+      var sp = splitHand(cards, jk, kl);
+      var r = calcScore(sp, jk, c0);
+      r.split = sp;
+      return r;
+    }
+  };
+}
+if (typeof document !== 'undefined' && document.getElementById) init();
+</script>
+<script id="pt-codec">
+/* 试玩记录紧凑编码 v1（codec）
+   浏览器：window.GZPlaytestCodec ；node：module.exports
+   格式：单行纯文本，| 分隔 17 个 token；子结构 ; 条目、, 字段；UTF-8 ≤ 2048 bytes
+   encode：永不抛错（id 非法 / result 非 WIN|LOSE → 返回 null）
+   decode：严格校验，任一不过返回 { ok:false, reason:'字段:原因' }（不尽力还原）
+*/
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.GZPlaytestCodec = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  var MAX_BYTES = 2048;
+  var JOKER_CODES = { a: 'anvil', b: 'blade', c: 'cat', s: 'safe', r: 'repeat', x: 'cleaner', g: 'gold', n: 'loan' };
+  var JOKER_BY_ID = {};
+  Object.keys(JOKER_CODES).forEach(function (c) { JOKER_BY_ID[JOKER_CODES[c]] = c; });
+  var BLIND_NAMES = ['小盲', '大盲', '首领'];
+  var TIER_NAMES = ['散手', '单组', '双组', '混组双组', '敲牌', '混组敲牌', '金拉米'];
+  var SORT_MODES = ['suit', 'rank', 'group'];
+
+  var ID_RE = /^r[0-9a-z]{4,10}-[0-9a-z]{1,3}$/;
+  var BUILD_RE = /^[a-z0-9.\-]{1,16}$/;
+  var TESTER_RE = /^[A-Za-z0-9%_.\-~*'()!]{0,72}$/;
+  var ACT_RE = /^[a-z_-]{1,12}$/;          /* 真实 data-act 名含 '-'（draw-deck / shop-next 等） */
+  var INT_RE = /^\d+$/;
+  var TS_RE = /^\d{12,14}$/;
+  var DUR_RE = /^\d{1,4}(\.\d)?$/;
+  var MONEY_RE = /^-?\d{1,4}$/;
+  var FLAGS_RE = /^[0-9a-f]$/;
+  var JOKER_STR_RE = /^[a-z]{1,5}$/;
+  var TARGETS = [200, 350, 600];
+
+  function byteLen(s) {
+    if (typeof Buffer !== 'undefined' && typeof Buffer.byteLength === 'function') return Buffer.byteLength(s, 'utf8');
+    if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(s).length;
+    return s.length;
+  }
+  function num(v, dflt) { var n = Number(v); return isFinite(n) ? n : dflt; }
+  function clamp(n, lo, hi) { return n < lo ? lo : (n > hi ? hi : n); }
+  function encInt(v, lo, hi, dflt) {
+    var n = Math.round(num(v, dflt == null ? lo : dflt));
+    return String(clamp(n, lo, hi));
+  }
+  function tsOf(a, b) {
+    if (typeof a === 'number' && isFinite(a)) return Math.round(a);
+    if (typeof b === 'string') { var t = Date.parse(b); if (isFinite(t)) return Math.round(t); }
+    return null;
+  }
+  function encJokers(list, max) {
+    var codes = [];
+    if (Array.isArray(list)) {
+      for (var i = 0; i < list.length && codes.length < max; i++) {
+        var c = JOKER_BY_ID[list[i]];
+        if (c) codes.push(c);
+      }
+    }
+    return codes.length ? codes.join('') : '-';
+  }
+  function decJokers(str) {
+    if (str === '-') return { ok: true, list: [] };
+    if (!JOKER_STR_RE.test(str)) return { ok: false, why: '格式' };
+    var out = [];
+    for (var i = 0; i < str.length; i++) {
+      var id = JOKER_CODES[str.charAt(i)];
+      if (!id) return { ok: false, why: '未知 code' };
+      out.push(id);
+    }
+    return { ok: true, list: out };
+  }
+  function encPurchases(list, declCount) {
+    var out = [];
+    if (Array.isArray(list)) {
+      for (var i = 0; i < list.length && out.length < 16; i++) {
+        var p = list[i];
+        if (!p) continue;
+        var code = JOKER_BY_ID[p.joker];
+        if (!code) continue;
+        var atDecl = Math.round(num(p.atDecl, -1));
+        if (!(atDecl >= 0) || atDecl > 30 || atDecl >= declCount) continue;
+        out.push([
+          code,
+          encInt(p.price, 0, 99, 0),
+          encInt(p.moneyBefore, 0, 999, 0),
+          encInt(p.moneyAfter, 0, 999, 0),
+          encInt(p.atBlind, 0, 2, 0),
+          String(atDecl)
+        ].join(','));
+      }
+    }
+    return out.length ? out.join(';') : '-';
+  }
+
+  /* ---------- encode ---------- */
+  function encode(rec) {
+    try {
+      if (!rec || typeof rec !== 'object') return null;
+      var id = String(rec.id == null ? '' : rec.id);
+      if (!ID_RE.test(id)) return null;
+      if (rec.result !== 'WIN' && rec.result !== 'LOSE') return null;
+
+      var build = String(rec.build == null ? '' : rec.build).replace(/[^a-z0-9.\-]/g, '').slice(0, 16);
+      if (!BUILD_RE.test(build)) build = 'unknown';
+
+      var testerRaw = String(rec.tester == null ? '' : rec.tester).trim().slice(0, 24);
+      var tester = testerRaw ? encodeURIComponent(testerRaw).slice(0, 72) : '';
+
+      var startMs = tsOf(rec.startTs, rec.startedAtISO);
+      if (startMs == null) startMs = Date.now();
+      startMs = clamp(startMs, 100000000000, 99999999999999);
+
+      var durSec = num(rec.durationSec, 0);
+      durSec = Math.round(clamp(durSec, 0, 3600) * 10) / 10;
+
+      var endMs = tsOf(null, rec.endedAtISO);
+      if (endMs == null || !(endMs >= startMs)) endMs = startMs + Math.round(durSec * 1000);
+      endMs = clamp(endMs, 100000000000, 99999999999999);
+      if (endMs < startMs) endMs = startMs;
+
+      var res = rec.result === 'WIN' ? 'W' : 'L';
+      var blindReached = encInt(rec.blindReached, 1, 4, 1);
+      var totalClicks = encInt(rec.totalClicks, 0, 99999, 0);
+      var refreshes = encInt(rec.refreshes, 0, 999, 0);
+
+      var moneyEnd = '-';
+      if (rec.moneyEnd != null && rec.moneyEnd !== '') {
+        var mv = Number(rec.moneyEnd);
+        if (isFinite(mv)) moneyEnd = String(clamp(Math.round(mv), -99, 9999));
+      }
+
+      var jokersEnd = encJokers(rec.jokersEnd, 5);
+
+      /* clickByAct：只留 count 最大的前 16 个 act，按 act 升序输出 */
+      var acts = [];
+      if (rec.clickByAct && typeof rec.clickByAct === 'object') {
+        Object.keys(rec.clickByAct).forEach(function (k) {
+          if (!ACT_RE.test(k)) return;
+          var n = Math.round(num(rec.clickByAct[k], 0));
+          if (!(n >= 1)) return;
+          if (n > 99999) n = 99999;
+          acts.push({ k: k, n: n });
+        });
+      }
+      acts.sort(function (a, b) { return b.n - a.n || (a.k < b.k ? -1 : a.k > b.k ? 1 : 0); });
+      acts = acts.slice(0, 16);
+      acts.sort(function (a, b) { return a.k < b.k ? -1 : a.k > b.k ? 1 : 0; });
+      var clickStr = acts.length ? acts.map(function (x) { return x.k + ':' + x.n; }).join(',') : '-';
+
+      /* blinds：只留前 4 条 */
+      var blinds = [];
+      if (Array.isArray(rec.blinds)) {
+        for (var bi = 0; bi < rec.blinds.length && blinds.length < 4; bi++) {
+          var b = rec.blinds[bi];
+          if (!b) continue;
+          var idx = Math.round(num(b.idx, 0));
+          if (idx < 1 || idx > 4) continue;
+          var target = Math.round(num(b.target, 0));
+          if (TARGETS.indexOf(target) < 0) continue;
+          var score = Math.round(num(b.score, 0));
+          blinds.push([idx, b.passed ? 1 : 0, clamp(score, 0, 99999), target].join(','));
+        }
+      }
+      var blindStr = blinds.length ? blinds.join(';') : '-';
+
+      /* declarations：只保留前 30 条 */
+      var decls = [];
+      if (Array.isArray(rec.declarations)) {
+        for (var di = 0; di < rec.declarations.length && decls.length < 30; di++) {
+          var d = rec.declarations[di];
+          if (!d) continue;
+          var flags = (d.penalty ? 1 : 0) | (d.gin ? 2 : 0) | (d.hasRun ? 4 : 0) | (d.hasSet ? 8 : 0);
+          var tsOff = 0;
+          if (typeof d.ts === 'number' && isFinite(d.ts)) {
+            tsOff = clamp(Math.round((d.ts - startMs) / 1000), 0, 3600);
+          }
+          var sm = SORT_MODES.indexOf(d.sortMode);
+          sm = sm >= 0 ? sm + 1 : 1;
+          decls.push([
+            encInt(d.blindIdx, 0, 2, 0),
+            encInt(d.M, 0, 10, 0),
+            encInt(d.S, 0, 999, 0),
+            encInt(d.tierId, 0, 6, 0),
+            encInt(d.chips, 0, 9999, 0),
+            encInt(d.mult, 0, 99, 0),
+            flags.toString(16),
+            encInt(d.finalScore, 0, 99999, 0),
+            encInt(d.runCount, 0, 10, 0),
+            encInt(d.setCount, 0, 5, 0),
+            encInt(d.deadCount, 0, 10, 0),
+            encJokers(d.jokers, 5),
+            String(sm),
+            encInt(d.money, 0, 999, 0),
+            encInt(d.accumulated, 0, 99999, 0),
+            String(tsOff)
+          ].join(','));
+        }
+      }
+
+      function assemble(dl) {
+        return [
+          'gz1', id, build, tester, String(startMs), String(endMs), String(durSec), res,
+          blindReached, totalClicks, refreshes, moneyEnd, jokersEnd, clickStr, blindStr,
+          dl.length ? dl.join(';') : '-',
+          encPurchases(rec.purchases, dl.length)
+        ].join('|');
+      }
+
+      var s = assemble(decls);
+      while (byteLen(s) > MAX_BYTES && decls.length > 0) {
+        decls.pop();
+        s = assemble(decls);
+      }
+      if (byteLen(s) > MAX_BYTES) return null;
+      return s;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /* ---------- decode ---------- */
+  function bad(field, why) { return { ok: false, reason: field + ':' + why }; }
+
+  function decode(str) {
+    try {
+      if (typeof str !== 'string') return bad('input', 'non-string');
+      var t = str.split('|');
+      if (t.length !== 17) return bad('tokens', 'count=' + t.length);
+      if (t[0] !== 'gz1') return bad('ver', '不是 gz1');
+
+      var id = t[1];
+      if (!ID_RE.test(id)) return bad('id', '格式');
+
+      var build = t[2];
+      if (!BUILD_RE.test(build)) return bad('build', '格式');
+
+      if (!TESTER_RE.test(t[3])) return bad('tester', '格式');
+      var tester = '未命名';
+      if (t[3]) {
+        try { tester = decodeURIComponent(t[3]) || '未命名'; }
+        catch (e) { tester = '未命名'; }
+      }
+
+      if (!TS_RE.test(t[4])) return bad('startedMs', '格式');
+      var startMs = Number(t[4]);
+      if (!isFinite(startMs) || new Date(startMs).toString() === 'Invalid Date') return bad('startedMs', '非日期');
+      if (!TS_RE.test(t[5])) return bad('endedMs', '格式');
+      var endMs = Number(t[5]);
+      if (!isFinite(endMs)) return bad('endedMs', '非数字');
+      if (endMs < startMs) return bad('endedMs', '早于开始');
+
+      if (!DUR_RE.test(t[6])) return bad('durSec', '格式');
+      var durSec = Number(t[6]);
+      if (!(durSec >= 0 && durSec <= 3600)) return bad('durSec', '范围');
+
+      var result;
+      if (t[7] === 'W') result = 'WIN';
+      else if (t[7] === 'L') result = 'LOSE';
+      else return bad('res', '非 W/L');
+
+      if (!INT_RE.test(t[8])) return bad('blindReached', '格式');
+      var blindReached = Number(t[8]);
+      if (!(blindReached >= 1 && blindReached <= 4)) return bad('blindReached', '范围');
+
+      if (!INT_RE.test(t[9])) return bad('totalClicks', '格式');
+      var totalClicks = Number(t[9]);
+      if (!(totalClicks >= 0 && totalClicks <= 99999)) return bad('totalClicks', '范围');
+
+      if (!INT_RE.test(t[10])) return bad('refreshes', '格式');
+      var refreshes = Number(t[10]);
+      if (!(refreshes >= 0 && refreshes <= 999)) return bad('refreshes', '范围');
+
+      var moneyEnd = null;
+      if (t[11] !== '-') {
+        if (!MONEY_RE.test(t[11])) return bad('moneyEnd', '格式');
+        moneyEnd = Number(t[11]);
+        if (!(moneyEnd >= -99 && moneyEnd <= 9999)) return bad('moneyEnd', '范围');
+      }
+
+      var jk = decJokers(t[12]);
+      if (!jk.ok) return bad('jokersEnd', jk.why);
+      var jokersEnd = jk.list;
+
+      /* clickByAct */
+      var clickByAct = {};
+      if (t[13] !== '-') {
+        var citems = t[13].split(',');
+        if (citems.length > 16) return bad('clickByAct', '条目超过 16');
+        for (var ci = 0; ci < citems.length; ci++) {
+          var cparts = citems[ci].split(':');
+          if (cparts.length !== 2) return bad('clickByAct', '条目字段数≠2');
+          var act = cparts[0], cnt = cparts[1];
+          if (!ACT_RE.test(act)) return bad('clickByAct', 'act 格式');
+          if (!INT_RE.test(cnt)) return bad('clickByAct', 'count 格式');
+          var cn = Number(cnt);
+          if (!(cn >= 1 && cn <= 99999)) return bad('clickByAct', 'count 范围');
+          if (Object.prototype.hasOwnProperty.call(clickByAct, act)) return bad('clickByAct', '重复 act');
+          clickByAct[act] = cn;
+        }
+      }
+
+      /* blinds */
+      var blinds = [];
+      if (t[14] !== '-') {
+        var bitems = t[14].split(';');
+        if (bitems.length > 4) return bad('blinds', '条目超过 4');
+        for (var bI = 0; bI < bitems.length; bI++) {
+          var bp = bitems[bI].split(',');
+          if (bp.length !== 4) return bad('blinds', '条目字段数≠4');
+          if (!INT_RE.test(bp[0])) return bad('blinds', 'idx 格式');
+          var bidx = Number(bp[0]);
+          if (!(bidx >= 1 && bidx <= 4)) return bad('blinds', 'idx 范围');
+          if (bp[1] !== '0' && bp[1] !== '1') return bad('blinds', 'passed 非 0/1');
+          if (!INT_RE.test(bp[2])) return bad('blinds', 'score 格式');
+          var bscore = Number(bp[2]);
+          if (!(bscore >= 0 && bscore <= 99999)) return bad('blinds', 'score 范围');
+          if (!INT_RE.test(bp[3])) return bad('blinds', 'target 格式');
+          var btarget = Number(bp[3]);
+          if (TARGETS.indexOf(btarget) < 0) return bad('blinds', 'target 枚举');
+          blinds.push({
+            idx: bidx, name: BLIND_NAMES[bidx - 1] || ('#' + bidx),
+            passed: bp[1] === '1', score: bscore, target: btarget
+          });
+        }
+      }
+
+      /* declarations */
+      var declarations = [];
+      if (t[15] !== '-') {
+        var ditems = t[15].split(';');
+        if (ditems.length > 30) return bad('decls', '条目超过 30');
+        for (var dI = 0; dI < ditems.length; dI++) {
+          var dp = ditems[dI].split(',');
+          if (dp.length !== 16) return bad('decls', '条目字段数≠16');
+          var f = [];
+          for (var fI = 0; fI < 16; fI++) f.push(dp[fI]);
+          /* 0 blindIdx,1 M,2 S,3 tierId,4 chips,5 mult,6 flags,7 finalScore,8 runCount,
+             9 setCount,10 deadCount,11 jokers,12 sortMode,13 money,14 accumulated,15 tsOff */
+          var ranges = [
+            [0, 2], [0, 10], [0, 999], [0, 6], [0, 9999], [0, 99],
+            null, [0, 99999], [0, 10], [0, 5], [0, 10], null, null,
+            [0, 999], [0, 99999], [0, 3600]
+          ];
+          var nums = new Array(16);
+          for (var k = 0; k < 16; k++) {
+            if (k === 6 || k === 11 || k === 12) continue;
+            if (!INT_RE.test(f[k])) return bad('decls', '字段' + k + ' 格式');
+            var v = Number(f[k]);
+            if (!(v >= ranges[k][0] && v <= ranges[k][1])) return bad('decls', '字段' + k + ' 范围');
+            nums[k] = v;
+          }
+          if (!FLAGS_RE.test(f[6])) return bad('decls', 'flags 格式');
+          var flags = parseInt(f[6], 16);
+          var dj = decJokers(f[11]);
+          if (!dj.ok) return bad('decls', 'jokers ' + dj.why);
+          if (f[12] !== '1' && f[12] !== '2' && f[12] !== '3') return bad('decls', 'sortMode 范围');
+          declarations.push({
+            n: dI + 1,
+            blindIdx: nums[0], blindName: BLIND_NAMES[nums[0]] || ('#' + nums[0]),
+            M: nums[1], S: nums[2],
+            tierId: nums[3], tierName: TIER_NAMES[nums[3]] || ('#' + nums[3]),
+            chips: nums[4], mult: nums[5],
+            penalty: !!(flags & 1), gin: !!(flags & 2), hasRun: !!(flags & 4), hasSet: !!(flags & 8),
+            finalScore: nums[7], runCount: nums[8], setCount: nums[9], deadCount: nums[10],
+            jokers: dj.list, sortMode: SORT_MODES[Number(f[12]) - 1],
+            money: nums[13], accumulated: nums[14],
+            ts: startMs + nums[15] * 1000
+          });
+        }
+      }
+
+      /* purchases */
+      var purchases = [];
+      if (t[16] !== '-') {
+        var pitems = t[16].split(';');
+        if (pitems.length > 16) return bad('purchases', '条目超过 16');
+        for (var pI = 0; pI < pitems.length; pI++) {
+          var pp = pitems[pI].split(',');
+          if (pp.length !== 6) return bad('purchases', '条目字段数≠6');
+          if (pp[0].length !== 1 || !JOKER_CODES[pp[0]]) return bad('purchases', 'joker code');
+          for (var q = 1; q <= 5; q++) if (!INT_RE.test(pp[q])) return bad('purchases', '字段' + q + ' 格式');
+          var price = Number(pp[1]), mb = Number(pp[2]), ma = Number(pp[3]), atBlind = Number(pp[4]), atDecl = Number(pp[5]);
+          if (!(price >= 0 && price <= 99)) return bad('purchases', 'price 范围');
+          if (!(mb >= 0 && mb <= 999) || !(ma >= 0 && ma <= 999)) return bad('purchases', 'money 范围');
+          if (!(atBlind >= 0 && atBlind <= 2)) return bad('purchases', 'atBlind 范围');
+          if (!(atDecl >= 0 && atDecl <= 30)) return bad('purchases', 'atDecl 范围');
+          if (!(atDecl < declarations.length)) return bad('purchases', 'atDecl 必须 < decls 条数');
+          purchases.push({
+            joker: JOKER_CODES[pp[0]], price: price,
+            moneyBefore: mb, moneyAfter: ma,
+            atBlind: atBlind, atDecl: atDecl, ts: null
+          });
+        }
+      }
+
+      var rec = {
+        id: id, build: build, tester: tester,
+        startedAtISO: new Date(startMs).toISOString(), startTs: startMs,
+        endedAtISO: new Date(endMs).toISOString(),
+        durationSec: durSec, result: result,
+        blindReached: blindReached, blinds: blinds,
+        totalClicks: totalClicks, clickByAct: clickByAct,
+        declarations: declarations, purchases: purchases, refreshes: refreshes,
+        jokersEnd: jokersEnd, moneyEnd: moneyEnd, notes: ''
+      };
+      return { ok: true, rec: rec };
+    } catch (e) {
+      return bad('decode', String((e && e.message) || e));
+    }
+  }
+
+  return {
+    encode: encode, decode: decode, MAX_BYTES: MAX_BYTES,
+    JOKER_CODES: JOKER_CODES, BLIND_NAMES: BLIND_NAMES, TIER_NAMES: TIER_NAMES, SORT_MODES: SORT_MODES
+  };
+});
+</script>
+<script id="pt-analyze">
+/* 试玩数据分析（纯函数，浏览器与 node 共用）
+   浏览器：window.GZPlaytestAnalyze ；node：module.exports
+   输入 payload = { records: [...], notes: [...] }（或直接 records 数组）
+*/
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.GZPlaytestAnalyze = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  var JOKER_NAMES = {
+    anvil: '铁砧', blade: '快刀', cat: '捡漏的猫', safe: '保险箱',
+    repeat: '复读机', cleaner: '清算人', gold: '点金手', loan: '高利贷'
+  };
+  var BAND = { lo: 90, hi: 300 };   /* 判据 10：制作人裁定后的 90~300 秒 */
+
+  function round(n, d) { var m = Math.pow(10, d == null ? 1 : d); return Math.round(n * m) / m; }
+  function median(arr) {
+    if (!arr || !arr.length) return null;
+    var a = arr.slice().sort(function (x, y) { return x - y; });
+    var m = Math.floor(a.length / 2);
+    return a.length % 2 ? a[m] : round((a[m - 1] + a[m]) / 2, 1);
+  }
+  function pct(n, d) { return d > 0 ? round(100 * n / d, 1) : null; }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+    });
+  }
+  function normalize(payload) {
+    if (Array.isArray(payload)) return { records: payload, notes: [] };
+    payload = payload || {};
+    return { records: payload.records || [], notes: payload.notes || [] };
+  }
+  function mergePayloads(list) {
+    var recs = [], notes = [], seen = {};
+    list.forEach(function (pl) {
+      var p = normalize(pl);
+      p.records.forEach(function (r) {
+        var k = r.id || (JSON.stringify(r).slice(0, 120));
+        if (seen[k]) return;
+        seen[k] = 1; recs.push(r);
+      });
+      p.notes.forEach(function (n) {
+        var k = (n.tester || '') + '|' + (n.ts || '') + '|' + (n.text || '');
+        if (seen[k]) return;
+        seen[k] = 1; notes.push(n);
+      });
+    });
+    return { records: recs, notes: notes };
+  }
+
+  function aggregate(payload) {
+    var p = normalize(payload);
+    var recs = p.records || [];
+    var completed = recs.filter(function (r) { return r.result === 'WIN' || r.result === 'LOSE'; });
+    var abandoned = recs.filter(function (r) { return r.result === 'ABANDONED'; });
+
+    var durations = completed.map(function (r) { return +r.durationSec || 0; });
+    var clicks = completed.map(function (r) { return +r.totalClicks || 0; });
+    var winners = completed.filter(function (r) { return r.result === 'WIN'; });
+    var losers = completed.filter(function (r) { return r.result === 'LOSE'; });
+
+    /* 按试玩者汇总 */
+    var byT = {};
+    completed.forEach(function (r) {
+      var t = r.tester || '未命名';
+      (byT[t] = byT[t] || []).push(r);
+    });
+    var perTester = Object.keys(byT).map(function (t) {
+      var rs = byT[t], ds = rs.map(function (r) { return +r.durationSec || 0; });
+      return {
+        tester: t, games: rs.length,
+        wins: rs.filter(function (r) { return r.result === 'WIN'; }).length,
+        durations: ds, medianSec: median(ds)
+      };
+    });
+
+    /* 全部宣告 */
+    var decls = [];
+    completed.forEach(function (r) {
+      (r.declarations || []).forEach(function (d) {
+        decls.push({ recordId: r.id, tester: r.tester, d: d });
+      });
+    });
+
+    /* 构筑观察：铁砧(刻子) / 快刀(顺子) */
+    var jokerObs = {};
+    ['anvil', 'blade'].forEach(function (j) {
+      var key = j === 'anvil' ? 'hasSet' : 'hasRun';
+      var held = [], not = [];
+      decls.forEach(function (x) {
+        ((x.d.jokers || []).indexOf(j) >= 0 ? held : not).push(x.d);
+      });
+      var heldHit = held.filter(function (d) { return !!d[key]; }).length;
+      var notHit = not.filter(function (d) { return !!d[key]; }).length;
+      var hr = pct(heldHit, held.length), nr = pct(notHit, not.length);
+
+      var bought = 0, nextN = 0, nextHit = 0, twoN = 0, twoHit = 0;
+      completed.forEach(function (r) {
+        (r.purchases || []).forEach(function (pu) {
+          if (pu.joker !== j) return;
+          bought++;
+          var ds = r.declarations || [];
+          var i = pu.atDecl;
+          if (ds[i]) { nextN++; if (ds[i][key]) nextHit++; }
+          var two = ds.slice(i, i + 2);
+          if (two.length) { twoN++; if (two.some(function (d) { return !!d[key]; })) twoHit++; }
+        });
+      });
+      jokerObs[j] = {
+        id: j, name: JOKER_NAMES[j], key: key === 'hasSet' ? '刻子' : '顺子',
+        heldDecls: held.length, heldHit: heldHit, heldRate: hr,
+        notHeldDecls: not.length, notHeldHit: notHit, notHeldRate: nr,
+        deltaPp: (hr != null && nr != null) ? round(hr - nr, 1) : null,
+        bought: bought, nextDeclN: nextN, nextDeclHit: nextHit,
+        within2N: twoN, within2Hit: twoHit
+      };
+    });
+
+    /* 购买统计 */
+    var buys = {}, buyOrder = [];
+    completed.forEach(function (r) {
+      (r.purchases || []).forEach(function (pu) {
+        buys[pu.joker] = (buys[pu.joker] || 0) + 1;
+        buyOrder.push({ tester: r.tester, joker: pu.joker, name: JOKER_NAMES[pu.joker] || pu.joker, atBlind: (pu.atBlind | 0) + 1, atDecl: pu.atDecl });
+      });
+    });
+
+    /* 排序使用 */
+    var sortClicks = completed.reduce(function (s, r) {
+      return s + ((r.clickByAct && r.clickByAct.sort) || 0);
+    }, 0);
+
+    /* 判据 10 */
+    var medAll = median(durations);
+    var testersAll = Object.keys(byT);
+    var namedTesters = testersAll.filter(function (t) { return t !== '未命名' && t !== '-' && t !== ''; }).length;
+    var judge10 = {
+      band: BAND,
+      samples: durations.length,
+      testers: testersAll.length,
+      namedTesters: namedTesters,
+      medianSec: medAll,
+      minSec: durations.length ? Math.min.apply(null, durations) : null,
+      maxSec: durations.length ? Math.max.apply(null, durations) : null,
+      inBand: medAll == null ? null : (medAll >= BAND.lo && medAll <= BAND.hi),
+      enoughTesters: namedTesters >= 3,
+      verdict: medAll == null ? '无样本'
+        : ((namedTesters >= 3 ? '' : '试玩者不足 3 人（需 3 个不同代号）；') +
+           (medAll >= BAND.lo && medAll <= BAND.hi
+             ? ('中位数 ' + medAll + 's 落在 ' + BAND.lo + '~' + BAND.hi + 's，通过')
+             : ('中位数 ' + medAll + 's 不在 ' + BAND.lo + '~' + BAND.hi + 's'))
+      )
+    };
+
+    /* 汇总每局明细（给表格） */
+    var sessions = completed.map(function (r) {
+      return {
+        id: r.id, tester: r.tester || '未命名', result: r.result,
+        blindReached: r.blindReached, durationSec: r.durationSec, totalClicks: r.totalClicks,
+        jokersEnd: r.jokersEnd || [], moneyEnd: r.moneyEnd,
+        sortClicks: (r.clickByAct && r.clickByAct.sort) || 0,
+        declCount: (r.declarations || []).length
+      };
+    }).sort(function (a, b) { return (a.tester < b.tester ? -1 : a.tester > b.tester ? 1 : 0); });
+
+    return {
+      generatedAt: new Date().toISOString(),
+      totalRecords: recs.length,
+      completed: completed.length,
+      wins: winners.length, losses: losers.length, abandoned: abandoned.length,
+      winRate: pct(winners.length, completed.length),
+      durations: durations, medianDurationSec: medAll,
+      minDurationSec: judge10.minSec, maxDurationSec: judge10.maxSec,
+      medianClicks: median(clicks),
+      clicksRange: clicks.length ? [Math.min.apply(null, clicks), Math.max.apply(null, clicks)] : null,
+      perTester: perTester, judge10: judge10, sessions: sessions,
+      declarationCount: decls.length,
+      jokerObs: jokerObs, buys: buys, buyOrder: buyOrder, sortClicks: sortClicks,
+      notes: p.notes || []
+    };
+  }
+
+  function toMarkdown(payload, opts) {
+    opts = opts || {};
+    var p = normalize(payload);
+    var a = aggregate(p);
+    var L = [];
+    var now = new Date();
+    function iso(d) { return d.toISOString().replace('T', ' ').slice(0, 19); }
+
+    L.push('# 真人试玩报告（试玩包 v1）');
+    L.push('');
+    L.push('> 由 `tools/playtest/report.js` 自动汇总，生成于 ' + iso(now) + '（UTC）。');
+    L.push('> 口径：时长 = 从点「开始」到通关/失败画面出现；试玩者按代号区分；判据 10 区间 90~300 秒、需 ≥3 名真人。');
+    if (opts.sources && opts.sources.length) L.push('> 数据来源：' + opts.sources.join('、'));
+    L.push('');
+
+    L.push('## 一、判据 10（一局时长）');
+    L.push('');
+    L.push('| 项 | 值 |');
+    L.push('|---|---|');
+    L.push('| 已完成对局 | ' + a.completed + ' 局（通关 ' + a.wins + ' / 失败 ' + a.losses + '） |');
+    L.push('| 不同试玩者 | ' + a.judge10.testers + ' 人（有效代号 ' + a.judge10.namedTesters + ' 人，需 ≥3） |');
+    L.push('| 时长中位数 | **' + (a.medianDurationSec == null ? '—' : a.medianDurationSec + ' s') + '**（区间 ' + (a.minDurationSec == null ? '—' : a.minDurationSec + '~' + a.maxDurationSec + ' s') + '） |');
+    L.push('| 点击中位数 | ' + (a.medianClicks == null ? '—' : a.medianClicks) + '（区间 ' + (a.clicksRange ? a.clicksRange[0] + '~' + a.clicksRange[1] : '—') + '） |');
+    L.push('| 判据 10 判定 | ' + a.judge10.verdict + ' |');
+    L.push('');
+    L.push('**试玩者分布**');
+    L.push('');
+    L.push('| 试玩者 | 局数 | 通关 | 时长(s) | 中位数(s) |');
+    L.push('|---|---|---|---|---|');
+    a.perTester.forEach(function (t) {
+      L.push('| ' + esc(t.tester) + ' | ' + t.games + ' | ' + t.wins + ' | ' + t.durations.join(', ') + ' | ' + t.medianSec + ' |');
+    });
+    if (!a.perTester.length) L.push('| — | 0 | 0 | — | — |');
+    L.push('');
+
+    L.push('## 二、对局明细');
+    L.push('');
+    L.push('| # | 试玩者 | 结果 | 到第几关 | 时长(s) | 点击 | 宣告次数 | 终局小丑 |');
+    L.push('|---|---|---|---|---|---|---|---|');
+    a.sessions.forEach(function (s, i) {
+      var js = (s.jokersEnd || []).map(function (id) { return JOKER_NAMES[id] || id; }).join(' / ') || '无';
+      L.push('| ' + (i + 1) + ' | ' + esc(s.tester) + ' | ' + (s.result === 'WIN' ? '通关' : '失败') + ' | ' + s.blindReached + ' | ' + s.durationSec + ' | ' + s.totalClicks + ' | ' + s.declCount + ' | ' + esc(js) + ' |');
+    });
+    if (!a.sessions.length) L.push('| — | — | — | — | — | — | — | — |');
+    L.push('');
+
+    L.push('## 三、构筑观察（铁砧=刻子路线 / 快刀=顺子路线）');
+    L.push('');
+    L.push('机器可算的两个代理指标（**代理 ≠ 意图**，用「是/否/说不清」的真人观察定性）：');
+    L.push('');
+    L.push('1. 持有该小丑时，宣告的最优切分里出现对应结构的比例，是否高于未持有时；');
+    L.push('2. 买下该小丑后，下一手宣告（及两手内）是否真的用上对应结构。');
+    L.push('');
+    L.push('| 小丑（路线） | 持有宣告数 | 持有命中率 | 未持有宣告数 | 未持有命中率 | 差值(pp) | 购买次数 | 买入后下一宣告命中 | 两手内命中 |');
+    L.push('|---|---|---|---|---|---|---|---|---|');
+    ['anvil', 'blade'].forEach(function (j) {
+      var o = a.jokerObs[j];
+      L.push('| ' + o.name + '（' + o.key + '） | ' + o.heldDecls + ' | ' + (o.heldRate == null ? '—' : o.heldRate + '%') + ' | '
+        + o.notHeldDecls + ' | ' + (o.notHeldRate == null ? '—' : o.notHeldRate + '%') + ' | '
+        + (o.deltaPp == null ? '—' : (o.deltaPp > 0 ? '+' : '') + o.deltaPp) + ' | ' + o.bought + ' | '
+        + (o.nextDeclN ? o.nextDeclHit + '/' + o.nextDeclN : '—') + ' | ' + (o.within2N ? o.within2Hit + '/' + o.within2N : '—') + ' |');
+    });
+    L.push('');
+    var buyStr = Object.keys(a.buys).map(function (id) { return (JOKER_NAMES[id] || id) + '×' + a.buys[id]; }).join('、') || '无购买';
+    L.push('购买统计：' + buyStr + '；排序按钮点击合计 ' + a.sortClicks + ' 次；总宣告数 ' + a.declarationCount + '。');
+    L.push('');
+    L.push('口径限制：样本小（目标 3 人 × 每人数局），命中率只作粗判；「为凑结构而买牌」的意图无法由日志判定，请看第四节真人观察。');
+    L.push('');
+
+    L.push('## 四、真人观察（可选填写）');
+    L.push('');
+    if (p.notes && p.notes.length) {
+      p.notes.forEach(function (n) {
+        L.push('- **' + esc(n.tester || '未署名') + '**（' + esc(n.tag || '观察') + '，' + esc(n.ts || '') + '）：' + esc(n.text || '').replace(/\n/g, ' '));
+      });
+    } else {
+      L.push('- （无：未填写定性观察）');
+    }
+    L.push('');
+    L.push('建议固定问两句：① 玩家是否为了凑刻子/顺子而专门买 铁砧/快刀 或改留牌方向？（是 / 否 / 说不清）② 玩家是否用过排序按钮？哪一档最常用？');
+    L.push('');
+    L.push('## 五、口径与判定规则');
+    L.push('');
+    L.push('- 判据 10：一局时长中位数落 **90~300 秒**且 **≥3 名不同代号**的试玩者各完成 ≥1 局 → 通过；无人样本 → 未验证。');
+    L.push('- 构筑观察：不设通过线，只记录（设计案 v1.6 起技能溢价记「未测、不作判据」，交真人试玩观察）。');
+    L.push('- 失败局（LOSE）与通关局（WIN）都计入时长中位数；被中途放弃的局（ABANDONED）不计。');
+    L.push('');
+    return L.join('\n');
+  }
+
+  return { JOKER_NAMES: JOKER_NAMES, BAND: BAND, median: median, pct: pct, round: round, esc: esc, normalize: normalize, mergePayloads: mergePayloads, aggregate: aggregate, toMarkdown: toMarkdown };
+});
+</script>
+<script id="pt-recorder">
+/* 试玩记录器 + 自动上传器（内联于 index.html 的 pt-recorder 脚本；唯一事实源）
+   依赖：window.__game、window.GZPlaytestAnalyze、window.GZPlaytestCodec
+   记录：每次点「开始」到 WIN/LOSE 的一局（时长、点击、宣告、购买、刷新、排序点击）
+   上传：WIN/LOSE 落盘后 PUT https://kvdb.io/<bucket>/<prefix><id>（body=codec.encode(rec)）；
+        失败入本机 outbox（只存 id）可重试；开关关闭时 0 请求
+   存储：localStorage 本机记录（正文）+ 上传状态表 + outbox（仅 id）
+*/
+(function () {
+  'use strict';
+  if (window.__playtest) return;
+  var G = window.__game, A = window.GZPlaytestAnalyze, C = window.GZPlaytestCodec;
+  if (!G || !A) { console.warn('[playtest] __game / GZPlaytestAnalyze missing'); return; }
+  var S = G.state;
+  var BUILD = 'demo-v1.6';
+
+  var LS_REC = 'gz_playtest_records_v1', LS_NOTES = 'gz_playtest_notes_v1', LS_TESTER = 'gz_playtest_tester_v1';
+  var LS_UPLOAD = 'gz_pt_upload_v1', LS_OUTBOX = 'gz_pt_outbox_v1', LS_USTATE = 'gz_pt_upload_state_v1';
+  var storageOk = true;
+  try { localStorage.setItem('__gz_pt_probe', '1'); localStorage.removeItem('__gz_pt_probe'); }
+  catch (e) { storageOk = false; }
+  var mem = { records: [], notes: [], tester: '', outbox: [], ustate: {} };
+
+  function loadRecords() {
+    if (!storageOk) return mem.records;
+    try { var v = JSON.parse(localStorage.getItem(LS_REC) || '[]'); return Array.isArray(v) ? v : []; }
+    catch (e) { return mem.records; }
+  }
+  function saveRecords(list) {
+    mem.records = list;
+    if (storageOk) { try { localStorage.setItem(LS_REC, JSON.stringify(list)); } catch (e) { } }
+  }
+  function loadNotes() {
+    if (!storageOk) return mem.notes;
+    try { var v = JSON.parse(localStorage.getItem(LS_NOTES) || '[]'); return Array.isArray(v) ? v : []; }
+    catch (e) { return mem.notes; }
+  }
+  function saveNotes(list) {
+    mem.notes = list;
+    if (storageOk) { try { localStorage.setItem(LS_NOTES, JSON.stringify(list)); } catch (e) { } }
+  }
+  function getTester() {
+    if (storageOk) { try { return localStorage.getItem(LS_TESTER) || ''; } catch (e) { } }
+    return mem.tester || '';
+  }
+  function setTester(v) {
+    v = String(v == null ? '' : v).trim().slice(0, 24);
+    mem.tester = v;
+    if (storageOk) { try { localStorage.setItem(LS_TESTER, v); } catch (e) { } }
+    updateTesterBox();
+    if (dashOpen) renderDash();
+  }
+
+  var cur = null;            /* 当前进行中的一局 */
+  var lastDeclRef = null;    /* 已记录的 S.last 对象（防重复） */
+
+  function iso(ts) { return new Date(ts).toISOString(); }
+  function newSession(ts) {
+    return {
+      id: 'r' + ts.toString(36) + '-' + Math.floor(Math.random() * 46656).toString(36),
+      tester: getTester() || '未命名',
+      startedAtISO: iso(ts), startTs: ts,
+      clicks: 0, clickByAct: {},
+      declarations: [], purchases: [], refreshes: 0
+    };
+  }
+  function startSession(ts) {
+    if (cur) { /* 上一局没结束就重开：记一条 ABANDONED，不计入时长中位数 */
+      if (cur.clicks > 0) finalizeRecord('ABANDONED', ts);
+    }
+    cur = newSession(ts);
+    lastDeclRef = null;
+  }
+  function finalizeRecord(result, endTs) {
+    if (!cur) return null;
+    var c = cur; cur = null;
+    c.ended = true;
+    var rec = {
+      id: c.id, build: BUILD, tester: c.tester,
+      startedAtISO: c.startedAtISO, endedAtISO: iso(endTs),
+      durationSec: Math.round(((endTs - c.startTs) / 1000) * 10) / 10,
+      result: result,
+      blindReached: (S.run && typeof S.run.blindIdx === 'number') ? S.run.blindIdx + 1 : 1,
+      blinds: [],
+      totalClicks: c.clicks, clickByAct: c.clickByAct,
+      declarations: c.declarations, purchases: c.purchases, refreshes: c.refreshes,
+      jokersEnd: (S.run && S.run.jokers) ? S.run.jokers.slice() : [],
+      moneyEnd: (S.run && typeof S.run.money === 'number') ? S.run.money : null,
+      notes: ''
+    };
+    if (result === 'WIN' || result === 'LOSE') {
+      for (var i = 0; i < G.BLINDS.length; i++) {
+        var bs = S.run && S.run.blindScores && S.run.blindScores[i];
+        if (bs) rec.blinds.push({ idx: i + 1, name: G.BLINDS[i].name, passed: true, score: bs.score, target: bs.target });
+      }
+      if (result === 'LOSE') {
+        var bi = S.run.blindIdx;
+        rec.blinds.push({
+          idx: bi + 1, name: G.BLINDS[bi].name, passed: false,
+          score: (S.table && typeof S.table.accumulated === 'number') ? S.table.accumulated : 0,
+          target: G.BLINDS[bi].target
+        });
+      }
+    }
+    var list = loadRecords();
+    list.push(rec);
+    saveRecords(list);
+    lastDeclRef = null;
+    if (dashOpen) renderDash();
+    ensureMarks();
+    /* 落盘完成后立刻入队（同 tick 发起 fetch）；ABANDONED 绝不入队 */
+    if (result === 'WIN' || result === 'LOSE') uploadEnqueue(rec);
+    return rec;
+  }
+
+  /* ---------- 观察 ---------- */
+  function observe() {
+    if (!cur) return;
+    captureDecl();
+    var sc = S.screen;
+    if ((sc === 'WIN' || sc === 'LOSE') && !cur.ended) finalizeRecord(sc, Date.now());
+  }
+  function captureDecl() {
+    if (!cur) return;
+    var res = S.last;
+    if (!res || res === lastDeclRef || S.screen !== 'HAND_RESULT') return;
+    lastDeclRef = res;
+    var bi = S.run.blindIdx;
+    cur.declarations.push({
+      n: cur.declarations.length + 1,
+      blindIdx: bi, blindName: G.BLINDS[bi].name,
+      M: res.M, S: res.S, tierId: res.tierId, tierName: res.tierName,
+      chips: res.chips, mult: res.mult, penalty: !!res.penalty, gin: !!res.gin,
+      finalScore: res.finalScore,
+      hasRun: !!res.hasRun, hasSet: !!res.hasSet,
+      runCount: res.runCount || 0, setCount: res.setCount || 0, deadCount: res.deadCount || 0,
+      jokers: S.run.jokers.slice(), sortMode: S.sortMode,
+      money: S.run.money, accumulated: S.table.accumulated, ts: Date.now()
+    });
+  }
+
+  /* 点击捕获（document capture 阶段：先于游戏自身 #app 上的冒泡处理器） */
+  document.addEventListener('click', function (e) {
+    var el = e.target && e.target.closest ? e.target.closest('[data-act]') : null;
+    if (!el) return;
+    if (el.disabled) return;
+    var act = el.getAttribute('data-act');
+    var ts = Date.now();
+
+    if (act === 'start') startSession(ts);
+    if (act === 'restart' && cur && !cur.ended) { finalizeRecord('ABANDONED', ts); }
+
+    if (cur) {
+      cur.clicks++;
+      cur.clickByAct[act] = (cur.clickByAct[act] || 0) + 1;
+
+      if (act === 'buy') {
+        var idx = parseInt(el.getAttribute('data-idx'), 10);
+        var st = S.shop && S.shop.stock, jid = st ? st[idx] : null;
+        var pre = {
+          jid: jid, price: jid ? G.JOKERS[jid].price : null,
+          moneyBefore: S.run.money, atBlind: S.run.blindIdx, atDecl: cur.declarations.length,
+          jokersBefore: S.run.jokers.length, ts: ts
+        };
+        setTimeout(function () { afterBuy(pre); }, 0);
+      } else if (act === 'refresh') {
+        var moneyBeforeR = S.run.money, atBlindR = S.run.blindIdx;
+        setTimeout(function () {
+          if (cur && S.run.money === moneyBeforeR - 2) { cur.refreshes++; }
+        }, 0);
+      } else if (act === 'declare') {
+        setTimeout(function () { captureDecl(); }, 0);
+      }
+    }
+    setTimeout(observe, 0);
+  }, true);
+
+  function afterBuy(pre) {
+    if (!cur || !pre.jid) return;
+    if (S.run.jokers.indexOf(pre.jid) < 0) return;
+    if (cur.purchases.some(function (p) { return p.ts === pre.ts; })) return;
+    cur.purchases.push({
+      joker: pre.jid, price: pre.price,
+      moneyBefore: pre.moneyBefore, moneyAfter: S.run.money,
+      atBlind: pre.atBlind, atDecl: pre.atDecl, ts: pre.ts
+    });
+  }
+
+  /* ================= 自动上传 ================= */
+  var cfg = { bucket: 'CWheYtkWxQVWYWjxqYKhg4', prefix: 'gzr-' };   /* 运行时目标；setUploadConfig 只改内存 */
+  var memUpload = '1';
+  var inFlight = {};
+  var autoRetryN = 0, autoRetryTimer = null;
+
+  function lsGet(k) { if (!storageOk) return null; try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function lsSet(k, v) { if (storageOk) { try { localStorage.setItem(k, v); } catch (e) { } } }
+
+  function uploadEnabled() {
+    var v = lsGet(LS_UPLOAD);
+    if (v == null) v = memUpload;
+    return v !== '0';
+  }
+  function setUploadEnabled(on) {
+    memUpload = on ? '1' : '0';
+    lsSet(LS_UPLOAD, memUpload);
+  }
+  function loadOutbox() {
+    if (!storageOk) return mem.outbox;
+    try {
+      var v = JSON.parse(localStorage.getItem(LS_OUTBOX) || '[]');
+      if (!Array.isArray(v)) return mem.outbox;
+      return v.filter(function (x) { return x && typeof x.id === 'string'; });
+    } catch (e) { return mem.outbox; }
+  }
+  function saveOutbox(list) {
+    if (list.length > 50) list = list.slice(list.length - 50);
+    mem.outbox = list;
+    lsSet(LS_OUTBOX, JSON.stringify(list));
+  }
+  function loadUState() {
+    if (!storageOk) return mem.ustate;
+    try {
+      var v = JSON.parse(localStorage.getItem(LS_USTATE) || '{}');
+      return (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
+    } catch (e) { return mem.ustate; }
+  }
+  function saveUState(map) {
+    var keys = Object.keys(map);
+    if (keys.length > 200) {
+      keys.sort(function (a, b) { return String((map[a] && map[a].t) || '').localeCompare(String((map[b] && map[b].t) || '')); });
+      keys.slice(0, keys.length - 200).forEach(function (k) { delete map[k]; });
+    }
+    mem.ustate = map;
+    lsSet(LS_USTATE, JSON.stringify(map));
+  }
+  function setUState(id, s) {
+    var m = loadUState();
+    m[id] = { s: s, t: iso(Date.now()) };
+    saveUState(m);
+  }
+  function getUState(id) { var m = loadUState(); return m[id] || null; }
+  function outboxFind(id) {
+    var ob = loadOutbox();
+    for (var i = 0; i < ob.length; i++) if (ob[i].id === id) return ob[i];
+    return null;
+  }
+  function outboxPut(id, err) {
+    var ob = loadOutbox(), found = null;
+    for (var i = 0; i < ob.length; i++) if (ob[i].id === id) { found = ob[i]; break; }
+    if (found) { found.tries = (found.tries | 0) + 1; found.lastTryISO = iso(Date.now()); found.err = err || ''; }
+    else ob.push({ id: id, tries: 1, lastTryISO: iso(Date.now()), err: err || '' });
+    saveOutbox(ob);
+  }
+  function outboxDrop(id) {
+    saveOutbox(loadOutbox().filter(function (x) { return x.id !== id; }));
+  }
+  function outboxPending() { return loadOutbox().length; }
+  function findRecord(id) {
+    var list = loadRecords();
+    for (var i = 0; i < list.length; i++) if (list[i] && list[i].id === id) return list[i];
+    return null;
+  }
+  function uploadURL(id) { return 'https://kvdb.io/' + cfg.bucket + '/' + cfg.prefix + id; }
+
+  function putRecord(rec) {
+    if (!C) return Promise.resolve({ ok: false, err: 'no-codec' });
+    var body = null;
+    try { body = C.encode(rec); } catch (e) { body = null; }
+    if (body == null) return Promise.resolve({ ok: false, err: 'encode-fail' });
+    if (typeof fetch !== 'function') return Promise.resolve({ ok: false, err: 'no-fetch' });
+    var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var opts = {
+      method: 'PUT', mode: 'cors', cache: 'no-store', keepalive: true,
+      headers: { 'Content-Type': 'text/plain' }, body: body
+    };
+    var timer = null;
+    if (ctrl) {
+      timer = setTimeout(function () { try { ctrl.abort(); } catch (e) { } }, 8000);
+      opts.signal = ctrl.signal;
+    }
+    return fetch(uploadURL(rec.id), opts).then(function (res) {
+      if (timer) clearTimeout(timer);
+      return (res && res.ok) ? { ok: true, status: res.status } : { ok: false, err: 'http-' + (res ? res.status : '?') };
+    }, function (e) {
+      if (timer) clearTimeout(timer);
+      return { ok: false, err: (e && e.name === 'AbortError') ? 'timeout' : String((e && e.message) || e) };
+    });
+  }
+
+  function uploadOne(rec, silent) {
+    if (!uploadEnabled()) { setUState(rec.id, 'off'); outboxDrop(rec.id); return Promise.resolve(false); }
+    if (inFlight[rec.id]) return inFlight[rec.id];
+    var prev = getUState(rec.id);
+    if (prev && prev.s === 'ok' && !outboxFind(rec.id)) return Promise.resolve(true);
+    setUState(rec.id, 'pending');
+    var p = putRecord(rec).then(function (r) {
+      delete inFlight[rec.id];
+      if (r.ok) {
+        setUState(rec.id, 'ok');
+        outboxDrop(rec.id);
+        if (dashOpen) renderDash();
+        return true;
+      }
+      setUState(rec.id, 'fail');
+      outboxPut(rec.id, r.err);
+      if (!silent) toast('上传失败，已存本机待重试');
+      if (dashOpen) renderDash();
+      scheduleAutoRetry();
+      return false;
+    });
+    inFlight[rec.id] = p;
+    return p;
+  }
+
+  function uploadEnqueue(rec) {
+    if (!rec || !rec.id) return;
+    if (!uploadEnabled()) { setUState(rec.id, 'off'); return; }   /* 关闭：0 请求 */
+    var st = getUState(rec.id);
+    if (st && (st.s === 'ok' || st.s === 'pending')) return;
+    if (outboxFind(rec.id) || inFlight[rec.id]) return;
+    uploadOne(rec, false);
+  }
+
+  function retryAll(silent) {
+    var ob = loadOutbox();
+    if (!ob.length) { if (dashOpen) renderDash(); return Promise.resolve({ tried: 0, ok: 0 }); }
+    if (!uploadEnabled()) {
+      ob.forEach(function (x) { setUState(x.id, 'off'); });
+      if (dashOpen) renderDash();
+      return Promise.resolve({ tried: 0, ok: 0, disabled: true });
+    }
+    var tried = 0, ok = 0, seq = Promise.resolve();
+    ob.slice().forEach(function (x) {
+      seq = seq.then(function () {
+        if (!uploadEnabled()) return;
+        var rec = findRecord(x.id);
+        if (!rec) { outboxDrop(x.id); return; }   /* 记录已被清空：丢该条 */
+        tried++;
+        return uploadOne(rec, silent).then(function (good) { if (good) ok++; });
+      });
+    });
+    return seq.then(function () {
+      if (dashOpen) renderDash();
+      return { tried: tried, ok: ok };
+    });
+  }
+
+  function scheduleAutoRetry() {
+    if (autoRetryN >= 3 || autoRetryTimer) return;
+    if (!uploadEnabled()) return;
+    var delay = [5000, 20000, 60000][autoRetryN];
+    autoRetryTimer = setTimeout(function () {
+      autoRetryTimer = null;
+      autoRetryN++;
+      if (uploadEnabled()) retryAll(true);
+    }, delay);
+  }
+
+  /* 重试触发：加载后 1.5s / online（开关开时） */
+  setTimeout(function () { if (uploadEnabled()) retryAll(true); }, 1500);
+  try { window.addEventListener('online', function () { if (uploadEnabled()) retryAll(true); }); } catch (e) { }
+
+  /* 轮询兜底（正常由点击后 observe 触发；以防有非点击路径导致状态切换） */
+  setInterval(function () { observe(); ensureUI(); }, 120);
+
+  /* ---------- 数据 / 导出 ---------- */
+  function payload() {
+    return {
+      app: 'gin-rummy-roguelike', format: 'gz-playtest-v1', build: BUILD,
+      exportedAt: iso(Date.now()), records: loadRecords(), notes: loadNotes()
+    };
+  }
+  function download(name, text, mime) {
+    try {
+      var blob = new Blob([text], { type: mime || 'text/plain;charset=utf-8' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url; a.download = name; a.style.display = 'none';
+      document.body.appendChild(a); a.click();
+      setTimeout(function () { try { document.body.removeChild(a); URL.revokeObjectURL(url); } catch (e) { } }, 500);
+      return true;
+    } catch (e) { toast('下载失败：' + e.message); return false; }
+  }
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { toast('已复制到剪贴板'); }, function () { fallbackCopy(text); });
+    } else fallbackCopy(text);
+  }
+  function fallbackCopy(text) {
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.left = '-9999px';
+      document.body.appendChild(ta); ta.select();
+      var ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      toast(ok ? '已复制到剪贴板' : '复制失败，请手动选择文本');
+    } catch (e) { toast('复制失败：' + e.message); }
+  }
+  function fileTag() {
+    var d = new Date(), p = function (n) { return (n < 10 ? '0' : '') + n; };
+    var who = (getTester() || 'anon').replace(/[^\w\u4e00-\u9fa5-]+/g, '_');
+    return who + '-' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes());
+  }
+
+  /* ---------- 样式（只用视觉基调现有色值） ---------- */
+  var css = [
+    '.pt-open-btn{margin-left:0}',
+    '#pt-toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#22E0C4;color:#0A0C10;font:600 14px/1.3 system-ui,"Microsoft YaHei",sans-serif;padding:8px 16px;border-radius:999px;z-index:100001;opacity:0;transition:opacity .2s;pointer-events:none}',
+    '#pt-toast.on{opacity:1}',
+    '#pt-tester{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:99990;display:none;align-items:center;gap:8px;background:#161A23;border:1px solid #3F4A5E;border-radius:12px;padding:10px 14px;color:#F2F5FA;font:500 14px/1.3 system-ui,"Microsoft YaHei",sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.5)}',
+    '#pt-tester label{color:#9AA6BC}',
+    '#pt-tester input{background:#0F1219;border:1px solid #3F4A5E;border-radius:8px;color:#F2F5FA;font:600 14px system-ui,"Microsoft YaHei",sans-serif;padding:6px 10px;width:150px;outline:none}',
+    '#pt-tester input:focus{border-color:#22E0C4}',
+    '#pt-tester button{background:#22E0C4;color:#0A0C10;border:0;border-radius:8px;height:32px;padding:0 14px;font:700 14px system-ui,"Microsoft YaHei",sans-serif;cursor:pointer}',
+    '#pt-notice{max-width:560px;margin:0 auto;background:#161A23;border:1px solid #2A3140;border-radius:10px;padding:10px 14px;color:#9AA6BC;font:500 13px/1.6 system-ui,"Microsoft YaHei",sans-serif;text-align:left}',
+    '#pt-notice p{margin:0}',
+    '#pt-notice b{color:#F2F5FA}',
+    '#pt-notice code{color:#22E0C4;font-family:"Cascadia Mono",Consolas,monospace}',
+    '#pt-notice .pt-notice-tog{display:inline-flex;align-items:center;gap:6px;margin-top:6px;color:#F2F5FA;font-size:14px;cursor:pointer}',
+    '#pt-notice input{accent-color:#22E0C4;width:16px;height:16px;cursor:pointer}',
+    '#pt-dash{position:fixed;inset:0;z-index:100000;background:rgba(10,12,16,.86);display:none;overflow:auto;padding:24px 16px;box-sizing:border-box}',
+    '#pt-dash .pt-panel{max-width:960px;margin:0 auto;background:#161A23;border:1px solid #2A3140;border-radius:14px;padding:24px;color:#F2F5FA;font:500 14px/1.5 system-ui,"Microsoft YaHei",sans-serif}',
+    '#pt-dash h2{margin:0 0 4px;font-size:24px;font-weight:700}',
+    '#pt-dash h3{margin:20px 0 8px;font-size:16px;font-weight:700;color:#F2F5FA;border-top:1px solid #2A3140;padding-top:14px}',
+    '#pt-dash .pt-sub{color:#9AA6BC;font-size:13px}',
+    '#pt-dash .pt-cards{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0}',
+    '#pt-dash .pt-card{flex:1 1 180px;background:#0F1219;border:1px solid #2A3140;border-radius:10px;padding:12px 14px}',
+    '#pt-dash .pt-card b{display:block;font:700 24px/1.2 "Cascadia Mono",Consolas,monospace;color:#22E0C4;margin-top:4px}',
+    '#pt-dash .pt-card.gold b{color:#FFC53D}',
+    '#pt-dash .pt-card.ok b{color:#37D67A}',
+    '#pt-dash .pt-card.bad b{color:#FF4B5C}',
+    '#pt-dash .pt-card small{color:#9AA6BC;font-size:12px}',
+    '#pt-dash table{width:100%;border-collapse:collapse;margin:6px 0 2px;font-size:13px}',
+    '#pt-dash th{color:#9AA6BC;font-weight:600;text-align:left;padding:6px 8px;border-bottom:1px solid #2A3140;white-space:nowrap}',
+    '#pt-dash td{padding:6px 8px;border-bottom:1px solid #1E2532;vertical-align:top}',
+    '#pt-dash .pt-num{font-family:"Cascadia Mono",Consolas,monospace;font-variant-numeric:tabular-nums}',
+    '#pt-dash .pt-cta{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px}',
+    '#pt-dash button.pt-b{border:1px solid #3F4A5E;background:#1E2532;color:#F2F5FA;border-radius:10px;height:38px;padding:0 14px;font:600 14px system-ui,"Microsoft YaHei",sans-serif;cursor:pointer}',
+    '#pt-dash button.pt-b:hover{background:#252E3D}',
+    '#pt-dash button.pt-b.pri{background:#22E0C4;color:#0A0C10;border-color:#22E0C4;font-weight:700}',
+    '#pt-dash button.pt-b.dgr{border-color:#FF4B5C;color:#FF4B5C}',
+    '#pt-dash button.pt-b.medium{height:32px;padding:0 12px;font-size:13px}',
+    '#pt-dash input.pt-in,#pt-dash textarea.pt-in,#pt-dash select.pt-in{background:#0F1219;border:1px solid #3F4A5E;border-radius:8px;color:#F2F5FA;font:500 14px system-ui,"Microsoft YaHei",sans-serif;padding:7px 10px;outline:none}',
+    '#pt-dash textarea.pt-in{width:100%;box-sizing:border-box;min-height:56px;resize:vertical}',
+    '#pt-dash .pt-x{margin-left:auto;width:36px;height:36px;padding:0;border-radius:10px}',
+    '#pt-dash .pt-head{display:flex;align-items:center;gap:12px}',
+    '#pt-dash .pt-ok{color:#37D67A;font-weight:700}',
+    '#pt-dash .pt-bad{color:#FF4B5C;font-weight:700}',
+    '#pt-dash .pt-warn{color:#FF8A3D;font-weight:700}',
+    '#pt-dash .pt-note{background:#0F1219;border:1px solid #2A3140;border-radius:8px;padding:8px 10px;margin:6px 0;font-size:13px}',
+    '#pt-dash .pt-muted{color:#9AA6BC}'
+  ].join('\n');
+
+  /* ---------- UI ---------- */
+  var dashOpen = false, notesDraft = '', toastTimer = null, noticeEl = null;
+  function toast(msg) {
+    var t = document.getElementById('pt-toast');
+    if (!t) { t = document.createElement('div'); t.id = 'pt-toast'; document.body.appendChild(t); }
+    t.textContent = msg; t.classList.add('on');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.classList.remove('on'); }, 1800);
+  }
+  function injectStyle() {
+    if (document.getElementById('pt-style')) return;
+    var st = document.createElement('style'); st.id = 'pt-style'; st.textContent = css;
+    document.head.appendChild(st);
+  }
+  function ensureTesterBox() {
+    var box = document.getElementById('pt-tester');
+    if (box) return box;
+    box = document.createElement('div'); box.id = 'pt-tester';
+    box.innerHTML = '<label for="pt-tester-in">试玩者代号（用于汇总，可留空=未命名）</label>' +
+      '<input id="pt-tester-in" maxlength="24" placeholder="代号（不要填真实姓名）" autocomplete="off">' +
+      '<button type="button" id="pt-tester-ok">确定</button>';
+    document.body.appendChild(box);
+    box.querySelector('#pt-tester-ok').addEventListener('click', function () {
+      var v = box.querySelector('#pt-tester-in').value.trim();
+      setTester(v || '未命名');
+      box.style.display = 'none';
+    });
+    return box;
+  }
+  function updateTesterBox() {
+    var box = ensureTesterBox();
+    var name = getTester();
+    if (S.screen === 'TITLE' && !name) {
+      box.style.display = 'flex';
+      var inp = box.querySelector('#pt-tester-in');
+      if (inp && document.activeElement !== inp) inp.value = '';
+    } else {
+      box.style.display = 'none';
+    }
+  }
+  /* TITLE 屏告知 + 开关（#app .screen--title 内、.footnote 之前；缓存节点幂等重建） */
+  function ensureNotice() {
+    if (S.screen !== 'TITLE') return;
+    var app = document.getElementById('app');
+    if (!app || !app.querySelector) return;
+    var scr = app.querySelector('.screen--title');
+    if (!scr) return;
+    if (scr.querySelector('#pt-notice')) return;
+    if (!noticeEl) {
+      noticeEl = document.createElement('div');
+      noticeEl.id = 'pt-notice';
+      noticeEl.innerHTML =
+        '<p><b>试玩数据</b>：通关/失败后会自动上传匿名对局——代号、时长、结果、宣告结构、购买与排序点击，公开存于项目仓库 <code>data/</code>。可用下面开关关闭；<b>请不要填真实姓名</b>。</p>' +
+        '<label class="pt-notice-tog"><input type="checkbox" data-pt="upload-toggle"> 自动上传</label>';
+    }
+    var cb = noticeEl.querySelector('[data-pt="upload-toggle"]');
+    if (cb) cb.checked = uploadEnabled();
+    var foot = scr.querySelector('.footnote');
+    if (foot && foot.parentNode === scr) scr.insertBefore(noticeEl, foot);
+    else scr.appendChild(noticeEl);
+  }
+  document.addEventListener('change', function (e) {
+    var el = e.target;
+    if (!el || !el.getAttribute || el.getAttribute('data-pt') !== 'upload-toggle') return;
+    var on = !!el.checked;
+    setUploadEnabled(on);
+    if (on) retryAll(true);
+  }, true);
+
+  /* 在 TITLE / WIN / LOSE 的按钮行追加「试玩记录」入口（DOM 每次 render 会被替换，故反复补） */
+  function ensureMarks() {
+    if (S.screen !== 'TITLE' && S.screen !== 'WIN' && S.screen !== 'LOSE') return;
+    var row = document.querySelector('#app .screen .row');
+    if (!row) return;
+    if (row.querySelector('[data-pt="open"]')) return;
+    var n = loadRecords().filter(function (r) { return r.result === 'WIN' || r.result === 'LOSE'; }).length;
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'btn btn--secondary pt-open-btn'; b.setAttribute('data-pt', 'open');
+    b.textContent = '试玩记录 (' + n + ')';
+    b.title = '查看/导出试玩数据（开启「自动上传」时 WIN/LOSE 记录会上传到公开仓库 data/，可关）';
+    row.appendChild(b);
+  }
+  function ensureUI() {
+    injectStyle();
+    ensureNotice();
+    updateTesterBox();
+    ensureMarks();
+  }
+
+  /* 我们的按钮（data-pt）统一处理；在 document 冒泡阶段，不影响游戏 */
+  document.addEventListener('click', function (e) {
+    var el = e.target && e.target.closest ? e.target.closest('[data-pt]') : null;
+    if (!el) return;
+    var act = el.getAttribute('data-pt');
+    if (act === 'open') { e.preventDefault(); openDash(); }
+    else if (act === 'close') { e.preventDefault(); closeDash(); }
+    else if (act === 'retry-upload') { e.preventDefault(); retryAll(false); openDashRefresh(); }
+    else if (act === 'save-tester') {
+      var inp = document.getElementById('pt-dash-tester');
+      setTester(inp ? inp.value : ''); toast('试玩者代号已保存');
+    }
+    else if (act === 'export-json') {
+      var pl = payload();
+      download('playtest-record-' + fileTag() + '.json', JSON.stringify(pl, null, 2), 'application/json;charset=utf-8');
+    }
+    else if (act === 'export-md') {
+      download('playtest-report-' + fileTag() + '.md', A.toMarkdown(payload(), { sources: ['本机浏览器 localStorage（' + (getTester() || '未命名') + '）'] }), 'text/markdown;charset=utf-8');
+    }
+    else if (act === 'copy-md') { copyText(A.toMarkdown(payload(), { sources: ['本机浏览器 localStorage'] })); }
+    else if (act === 'clear') {
+      if (window.confirm('清空本机全部试玩记录与观察（不可恢复，建议先导出 JSON）？')) {
+        saveRecords([]); saveNotes([]); notesDraft = ''; renderDash(); ensureMarks(); toast('已清空本机记录');
+      }
+    }
+    else if (act === 'save-note') {
+      var tag = document.getElementById('pt-note-tag'), txt = document.getElementById('pt-note-text');
+      var text = txt ? txt.value.trim() : '';
+      if (!text) { toast('请先填写观察内容'); return; }
+      var list = loadNotes();
+      list.push({ tester: getTester() || '未命名', tag: tag ? tag.value : '观察', text: text, ts: new Date().toLocaleString('zh-CN', { hour12: false }) });
+      saveNotes(list); notesDraft = ''; renderDash(); toast('观察已保存');
+    }
+  });
+
+  function openDashRefresh() { if (dashOpen) renderDash(); }
+  function openDash() { dashOpen = true; renderDash(); var d = document.getElementById('pt-dash'); if (d) d.style.display = 'block'; }
+  function closeDash() { dashOpen = false; var d = document.getElementById('pt-dash'); if (d) d.style.display = 'none'; }
+  function fmt(s) { return (s == null || isNaN(s)) ? '—' : s; }
+  function uploadCell(id) {
+    var st = getUState(id);
+    var s = st ? st.s : '';
+    if (s === 'ok') return '<td class="pt-ok">已上传</td>';
+    if (s === 'fail' || s === 'pending') return '<td class="pt-warn">待重试</td>';
+    if (s === 'off') return '<td class="pt-muted">已关闭</td>';
+    if (outboxFind(id)) return '<td class="pt-warn">待重试</td>';
+    return '<td class="pt-muted">—</td>';
+  }
+
+  function renderDash() {
+    injectStyle();
+    var d = document.getElementById('pt-dash');
+    if (!d) {
+      d = document.createElement('div'); d.id = 'pt-dash';
+      d.addEventListener('click', function (e) { if (e.target === d) closeDash(); });
+      document.body.appendChild(d);
+    }
+    var pl = payload();
+    var ag = A.aggregate(pl);
+    var j10 = ag.judge10;
+    var H = [];
+    H.push('<div class="pt-panel" role="dialog" aria-label="试玩记录">');
+    H.push('<div class="pt-head"><div><h2>试玩记录 · 真人试玩数据</h2>' +
+      '<div class="pt-sub">构建 ' + BUILD + ' · 数据本机记录；开启「自动上传」时会把 WIN/LOSE 记录上传到公开仓库 data/（可关）</div></div>' +
+      '<button type="button" class="pt-b pt-x" data-pt="close" title="关闭">×</button></div>');
+
+    if (!storageOk) H.push('<div class="pt-note pt-warn">! 本机浏览器不允许 localStorage，记录只在本次打开期间有效——请在关闭页面前导出 JSON。</div>');
+
+    /* 试玩者代号 */
+    H.push('<div class="pt-cta"><label class="pt-muted" for="pt-dash-tester">试玩者代号</label>' +
+      '<input class="pt-in" id="pt-dash-tester" maxlength="24" value="' + A.esc(getTester()) + '" placeholder="代号（不要填真实姓名）">' +
+      '<button type="button" class="pt-b" data-pt="save-tester">保存代号</button></div>');
+
+    /* 关键卡：判据 10 */
+    H.push('<div class="pt-cards">');
+    H.push('<div class="pt-card"><small>已完成对局</small><b>' + ag.completed + '</b><small>通关 ' + ag.wins + ' · 失败 ' + ag.losses + '</small></div>');
+    H.push('<div class="pt-card gold"><small>时长中位数（秒）</small><b>' + fmt(ag.medianDurationSec) + '</b><small>区间 ' + (ag.minDurationSec == null ? '—' : ag.minDurationSec + '~' + ag.maxDurationSec + ' s') + '</small></div>');
+    H.push('<div class="pt-card"><small>试玩者（需 ≥3 名有效代号）</small><b>' + ag.judge10.namedTesters + '</b><small>共 ' + ag.judge10.testers + ' 个代号</small></div>');
+    var cls = ag.medianDurationSec == null ? '' : ((j10.inBand && j10.enoughTesters) ? ' ok' : (j10.inBand ? '' : ' bad'));
+    H.push('<div class="pt-card' + cls + '"><small>判据 10（90~300 秒）</small><b style="font-size:15px;line-height:1.35">' + A.esc(j10.verdict) + '</b></div>');
+    H.push('</div>');
+
+    /* 上传状态行 */
+    H.push('<div class="pt-cta"><span class="pt-sub">上传：待重试 ' + outboxPending() + ' 条 · 目标 …' + A.esc(String(cfg.bucket).slice(-6)) + '/（' + A.esc(cfg.prefix) + '）' + (uploadEnabled() ? '' : ' · 已关闭') + '</span>' +
+      '<button type="button" class="pt-b medium" data-pt="retry-upload">重试上传</button></div>');
+
+    /* 对局列表 */
+    H.push('<h3>对局明细（已完成 ' + ag.completed + ' 局' + (ag.abandoned ? '，另有 ' + ag.abandoned + ' 局中途放弃不计' : '') + '）</h3>');
+    if (ag.sessions.length) {
+      H.push('<table><thead><tr><th>试玩者</th><th>结果</th><th>到第几关</th><th>时长(s)</th><th>点击</th><th>宣告</th><th>排序点击</th><th>终局小丑</th><th>上传</th></tr></thead><tbody>');
+      ag.sessions.forEach(function (s) {
+        H.push('<tr><td>' + A.esc(s.tester) + '</td><td class="' + (s.result === 'WIN' ? 'pt-ok' : 'pt-bad') + '">' + (s.result === 'WIN' ? '通关' : '失败') + '</td><td class="pt-num">' + s.blindReached + '</td><td class="pt-num">' + fmt(s.durationSec) + '</td><td class="pt-num">' + s.totalClicks + '</td><td class="pt-num">' + s.declCount + '</td><td class="pt-num">' + s.sortClicks + '</td><td>' + A.esc((s.jokersEnd || []).map(function (id) { return A.JOKER_NAMES[id] || id; }).join(' / ') || '无') + '</td>' + uploadCell(s.id) + '</tr>');
+      });
+      H.push('</tbody></table>');
+    } else {
+      H.push('<div class="pt-muted">还没有完成的记录。点「开始」打一局（到通关/失败画面）就会自动记录。</div>');
+    }
+
+    /* 构筑观察 */
+    H.push('<h3>构筑观察（铁砧 = 刻子路线 · 快刀 = 顺子路线）</h3>');
+    H.push('<div class="pt-sub">代理指标 ≠ 意图：①持有该小丑时切分出现对应结构的比例 vs 未持有；②买入后下一手 / 两手内是否用上。</div>');
+    H.push('<table><thead><tr><th>小丑（路线）</th><th>持有宣告数</th><th>持有命中率</th><th>未持有宣告数</th><th>未持有命中率</th><th>差值</th><th>购买</th><th>买入后下一手命中</th><th>两手内命中</th></tr></thead><tbody>');
+    ['anvil', 'blade'].forEach(function (j) {
+      var o = ag.jokerObs[j];
+      H.push('<tr><td>' + o.name + '（' + o.key + '）</td><td class="pt-num">' + o.heldDecls + '</td><td class="pt-num">' + (o.heldRate == null ? '—' : o.heldRate + '%') + '</td><td class="pt-num">' + o.notHeldDecls + '</td><td class="pt-num">' + (o.notHeldRate == null ? '—' : o.notHeldRate + '%') + '</td><td class="pt-num">' + (o.deltaPp == null ? '—' : (o.deltaPp > 0 ? '+' : '') + o.deltaPp + 'pp') + '</td><td class="pt-num">' + o.bought + '</td><td class="pt-num">' + (o.nextDeclN ? o.nextDeclHit + '/' + o.nextDeclN : '—') + '</td><td class="pt-num">' + (o.within2N ? o.within2Hit + '/' + o.within2N : '—') + '</td></tr>');
+    });
+    H.push('</tbody></table>');
+    var bs = Object.keys(ag.buys).map(function (id) { return (A.JOKER_NAMES[id] || id) + '×' + ag.buys[id]; }).join('、') || '无';
+    H.push('<div class="pt-sub">购买合计：' + A.esc(bs) + ' · 排序按钮点击合计 ' + ag.sortClicks + ' 次 · 总宣告 ' + ag.declarationCount + ' 次</div>');
+
+    /* 真人观察 */
+    H.push('<h3>真人观察（定性，可选）</h3>');
+    H.push('<div class="pt-sub">建议问两句：①玩家是否为了凑刻子/顺子而专门买 铁砧/快刀、或为凑结构改留牌方向？（是 / 否 / 说不清）②是否用过排序按钮、哪一档最常用？</div>');
+    H.push('<div class="pt-cta"><select class="pt-in" id="pt-note-tag"><option>构筑：是否为凑结构买牌</option><option>手感：排序按钮使用</option><option>时长/节奏</option><option>其他观察</option></select></div>');
+    H.push('<textarea class="pt-in" id="pt-note-text" placeholder="写一句观察结论（例如：第 2 局买了铁砧后开始特意留 9、J 刻子，说‘想凑三张’）">' + A.esc(notesDraft) + '</textarea>');
+    H.push('<div class="pt-cta"><button type="button" class="pt-b pri" data-pt="save-note">保存观察</button></div>');
+    if (pl.notes.length) {
+      pl.notes.forEach(function (n) {
+        H.push('<div class="pt-note"><b>' + A.esc(n.tester || '未署名') + '</b> · ' + A.esc(n.tag || '') + ' · <span class="pt-muted">' + A.esc(n.ts || '') + '</span><br>' + A.esc(n.text || '') + '</div>');
+      });
+    }
+
+    /* 导出 */
+    H.push('<h3>导出 / 汇总</h3>');
+    H.push('<div class="pt-cta">' +
+      '<button type="button" class="pt-b pri" data-pt="export-json">下载 JSON（留档/本地汇总）</button>' +
+      '<button type="button" class="pt-b" data-pt="export-md">下载 Markdown 摘要</button>' +
+      '<button type="button" class="pt-b" data-pt="copy-md">复制摘要文本</button>' +
+      '<button type="button" class="pt-b dgr" data-pt="clear">清空本机记录</button></div>');
+    H.push('<div class="pt-sub">汇总：<code>node tools/playtest/report.js data/plays.jsonl</code>（仓库归档）或 <code>node tools/playtest/pull.mjs</code>（直接从上传桶拉取）生成报告。</div>');
+    H.push('</div>');
+    d.innerHTML = H.join('');
+    /* 保留未提交的 textarea 输入 */
+    var ta = d.querySelector('#pt-note-text');
+    if (ta) ta.addEventListener('input', function () { notesDraft = ta.value; });
+  }
+
+  /* 初始 */
+  injectStyle();
+  ensureUI();
+
+  window.__playtest = {
+    version: 1, build: BUILD,
+    storageOk: function () { return storageOk; },
+    getRecords: loadRecords, getNotes: loadNotes,
+    getTester: getTester, setTester: setTester,
+    exportData: payload,
+    aggregate: function () { return A.aggregate(payload()); },
+    markdown: function () { return A.toMarkdown(payload(), { sources: ['本机浏览器 localStorage'] }); },
+    openDashboard: openDash, closeDashboard: closeDash,
+    _observe: observe, _cur: function () { return cur; },
+    /* 测试注入点（仅此一个，见 docs/发布与上传方案-v1.md §3.7） */
+    setUploadConfig: function (o) {
+      o = o || {};
+      if (typeof o.bucket === 'string' && o.bucket) cfg.bucket = o.bucket;
+      if (typeof o.prefix === 'string' && o.prefix) cfg.prefix = o.prefix;
+      return { bucket: cfg.bucket, prefix: cfg.prefix };
+    },
+    getUploadState: function () {
+      return {
+        cfg: { bucket: cfg.bucket, prefix: cfg.prefix, enabled: uploadEnabled() },
+        pending: outboxPending(),
+        outbox: loadOutbox(),
+        state: loadUState()
+      };
+    },
+    uploader: {
+      retry: function () { return retryAll(false); },
+      pending: outboxPending
+    }
+  };
+})();
+</script>
+</body>
+</html>
