@@ -3,7 +3,8 @@
 抓牌 → 凑组 → 弃牌 → 敲牌；筹码 × 倍率结算，过关进商店买小丑牌，三关全过即通关。
 极简高对比色块、单文件网页游戏、零外部依赖。
 
-**在线试玩**：部署后回填：https://realuc.github.io/gin-rummy-balatro/ （GitHub Pages，以部署脚本 `tools/deploy/push-github.mjs` 实际返回为准）
+**在线试玩**：https://realuc.github.io/gin-rummy-balatro/ （GitHub Pages）
+**仓库**：https://github.com/realUC/gin-rummy-balatro
 
 ## 怎么玩
 
