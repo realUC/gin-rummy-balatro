@@ -52,6 +52,7 @@ const FILES = [
   'docs/试玩包-说明.md',
   'docs/发布与上传方案-v1.md',
   'docs/验收报告-v2.md',
+  'docs/验收报告-自动上传与发布-v1.md',
   'tools/selfcheck.js',
   'tools/smoke.js',
   'tools/deploy/push-github.mjs',
