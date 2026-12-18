@@ -1,0 +1,34 @@
+name: collect-plays
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: collect-plays
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: collect
+        env:
+          PLAYTEST_BUCKET: ${{ vars.PLAYTEST_BUCKET || 'CWheYtkWxQVWYWjxqYKhg4' }}
+        run: node tools/playtest/collect.mjs
+      - name: commit
+        run: |
+          git add data
+          if git diff --cached --quiet; then echo "no new plays"; exit 0; fi
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "data: collect plays $(date -u +%FT%TZ)"
+          git push
